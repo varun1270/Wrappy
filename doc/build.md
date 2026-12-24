@@ -1,20 +1,6 @@
-# Build scrcpy
+# Build wrappy
 
-Here are the instructions to build _scrcpy_ (client and server).
-
-If you just want to build and install the latest release, follow the simplified
-process described in [doc/linux.md](linux.md).
-
-## Branches
-
-There are two main branches:
- - `master`: contains the latest release. It is the home page of the project on
-   GitHub.
- - `dev`: the current development branch. Every commit present in `dev` will be
-   in the next release.
-
-If you want to contribute code, please base your commits on the latest `dev`
-branch.
+Here are the instructions to build _wrappy_ (client and server).
 
 
 ## Requirements
@@ -27,8 +13,6 @@ the following files to a directory accessible from your `PATH`:
  - `adb.exe`
  - `AdbWinApi.dll`
  - `AdbWinUsbApi.dll`
-
-It is also available in scrcpy releases.
 
 The client requires [FFmpeg] and [SDL]. Just follow the instructions.
 
@@ -182,18 +166,13 @@ export JAVA_HOME="$(/usr/libexec/java_home --version 1.17)"
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-### Docker
-
-See [pierlon/scrcpy-docker](https://github.com/pierlon/scrcpy-docker).
-
-
 ## Common steps
 
 **As a non-root user**, clone the project:
 
 ```bash
-git clone https://github.com/Genymobile/scrcpy
-cd scrcpy
+git clone https://github.com/varun1270/Wrappy
+cd Wrappy
 ```
 
 
@@ -229,30 +208,26 @@ meson setup x --buildtype=release --strip -Db_lto=true
 ninja -Cx  # DO NOT RUN AS ROOT
 ```
 
-_Note: `ninja` [must][ninja-user] be run as a non-root user (only `ninja
+_Note: `ninja` must be run as a non-root user (only `ninja
 install` must be run as root)._
 
-[ninja-user]: https://github.com/Genymobile/scrcpy/commit/4c49b27e9f6be02b8e63b508b60535426bd0291a
 
 
 #### Option 2: Use prebuilt server
 
- - [`scrcpy-server-v5.2`][direct-scrcpy-server]  
-   <sub>SHA-256: `24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56`</sub>
+Build the server once on a machine with the Android SDK, and copy the resulting
+`server/wrappy-server` file.
 
-[direct-scrcpy-server]: https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2
-
-Download the prebuilt server somewhere, and specify its path during the Meson
+Then specify its path during the Meson
 configuration:
 
 ```bash
 meson setup x --buildtype=release --strip -Db_lto=true \
-    -Dprebuilt_server=/path/to/scrcpy-server
+    -Dprebuilt_server=/path/to/wrappy-server
 ninja -Cx  # DO NOT RUN AS ROOT
 ```
 
-The server only works with a matching client version (this server works with the
-`master` branch).
+The server only works with a matching client version.
 
 
 ### Run without installing:
@@ -264,7 +239,7 @@ The server only works with a matching client version (this server works with the
 
 ### Install
 
-After a successful build, you can install _scrcpy_ on the system:
+After a successful build, you can install _wrappy_ on the system:
 
 ```bash
 sudo ninja -Cx install    # without sudo on Windows
@@ -272,20 +247,20 @@ sudo ninja -Cx install    # without sudo on Windows
 
 This installs several files:
 
- - `/usr/local/bin/scrcpy` (main app)
- - `/usr/local/share/scrcpy/scrcpy-server` (server to push to the device)
- - `/usr/local/share/man/man1/scrcpy.1` (manpage)
- - `/usr/local/share/icons/hicolor/256x256/apps/scrcpy.png` (app icon)
+ - `/usr/local/bin/wrappy` (main app)
+ - `/usr/local/share/wrappy/wrappy-server` (server to push to the device)
+ - `/usr/local/share/man/man1/wrappy.1` (manpage)
+ - `/usr/local/share/icons/hicolor/256x256/apps/wrappy.png` (app icon)
  - `/usr/local/share/icons/hicolor/256x256/apps/disconnected.png` (device
    disconnected icon)
- - `/usr/local/share/zsh/site-functions/_scrcpy` (zsh completion)
- - `/usr/local/share/bash-completion/completions/scrcpy` (bash completion)
- - `/usr/local/share/applications/scrcpy.desktop` (app-without-console desktop
+ - `/usr/local/share/zsh/site-functions/_wrappy` (zsh completion)
+ - `/usr/local/share/bash-completion/completions/wrappy` (bash completion)
+ - `/usr/local/share/applications/wrappy.desktop` (app-without-console desktop
    entry file)
- - `/usr/local/share/applications/scrcpy-console.desktop` (app-with-console
+ - `/usr/local/share/applications/wrappy-console.desktop` (app-with-console
    desktop entry file)
 
-You can then run `scrcpy`.
+You can then run `wrappy`.
 
 
 ### Uninstall

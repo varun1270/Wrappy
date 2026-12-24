@@ -8,22 +8,14 @@
 
 #include "coords.h"
 #include "options.h"
+#include "phone3d_model.h"
 
-// A 3D Samsung Galaxy S26 Ultra drawn around the device screen (--phone-3d),
-// which can be rotated to be seen from any side.
+// A 3D phone drawn around the device screen (--phone-3d), which can be rotated
+// to be seen from any side.
 //
 // All coordinates "x, y" are in renderer pixels, and "u, v" are normalized
 // coordinates in the content (the device screen as displayed, after the display
 // orientation is applied).
-
-enum sc_phone3d_part {
-    SC_PHONE3D_OUTSIDE,
-    SC_PHONE3D_BODY,
-    SC_PHONE3D_SCREEN,
-    SC_PHONE3D_POWER,
-    SC_PHONE3D_VOLUME_UP,
-    SC_PHONE3D_VOLUME_DOWN,
-};
 
 // what the current mouse drag is doing
 enum sc_phone3d_drag {
@@ -35,6 +27,15 @@ enum sc_phone3d_drag {
 };
 
 struct sc_phone3d {
+    const struct sc_phone3d_model *model;
+    int color; // index in model->colors
+    struct sc_phone3d_model painted; // the model in this color
+    // width reserved on the right of the phone, for the user interface
+    float side_width;
+    // drawn over the phone, or NULL
+    void (*overlay)(void *userdata, SDL_Renderer *renderer);
+    void *overlay_userdata;
+
     float yaw; // radians, around the vertical axis
     float pitch; // radians, around the horizontal axis
 
@@ -69,7 +70,17 @@ struct sc_phone3d {
 void
 sc_phone3d_init(struct sc_phone3d *phone);
 
-// Wrap the phone in this RGBA32 image (the phone takes ownership of it)
+// Draw another phone, in its default color (side_width and the skin are kept)
+void
+sc_phone3d_set_model(struct sc_phone3d *phone,
+                     const struct sc_phone3d_model *model);
+
+// Paint the phone in one of the colors of its model
+void
+sc_phone3d_set_color(struct sc_phone3d *phone, int color);
+
+// Wrap the phone in this RGBA32 image (the phone takes ownership of it), or
+// remove the skin if it is NULL
 void
 sc_phone3d_set_skin(struct sc_phone3d *phone, SDL_Surface *image);
 
@@ -80,7 +91,13 @@ sc_phone3d_destroy(struct sc_phone3d *phone);
 // Return the size the window must have (up to a scale factor) so that the phone
 // fits around a content of the given size
 struct sc_size
-sc_phone3d_get_footprint(struct sc_size content_size);
+sc_phone3d_get_footprint(const struct sc_phone3d *phone,
+                         struct sc_size content_size);
+
+// The size covered by the window at this footprint, in millimeters
+void
+sc_phone3d_get_frame_size(const struct sc_phone3d *phone, bool landscape,
+                          float *width, float *height);
 
 // Must be called before any of the functions below
 void

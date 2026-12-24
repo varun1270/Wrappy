@@ -1,5 +1,5 @@
-#ifndef SCRCPY_OPTIONS_H
-#define SCRCPY_OPTIONS_H
+#ifndef WRAPPY_OPTIONS_H
+#define WRAPPY_OPTIONS_H
 
 #include "common.h"
 
@@ -262,7 +262,7 @@ struct sc_port_range {
 
 #define SC_WINDOW_POSITION_UNDEFINED (-0x8000)
 
-struct scrcpy_options {
+struct wrappy_options {
     const char *serial;
     const char *crop;
     const char *record_filename;
@@ -335,6 +335,7 @@ struct scrcpy_options {
     bool window_aspect_ratio_lock;
     bool window_borderless;
     bool phone_3d;
+    const char *phone_model;
     const char *phone_skin;
     bool mipmaps;
     bool stay_awake;
@@ -379,6 +380,6 @@ struct scrcpy_options {
     bool update_terminal_title;
 };
 
-extern const struct scrcpy_options scrcpy_options_default;
+extern const struct wrappy_options wrappy_options_default;
 
 #endif

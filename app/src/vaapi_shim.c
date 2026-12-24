@@ -1,6 +1,6 @@
 // Load libva and libdrm at runtime (static builds only)
 //
-// FFmpeg calls libva (VA-API) and libdrm directly. A static scrcpy binary
+// FFmpeg calls libva (VA-API) and libdrm directly. A static wrappy binary
 // linked with them would fail to start on a system where they are not
 // installed, and a statically linked libva could not load drivers built for a
 // newer libva (the driver entry point is versioned).
@@ -8,7 +8,7 @@
 // Instead, this file defines the libva and libdrm functions referenced by
 // FFmpeg, and forwards them to the system libraries loaded at runtime: the
 // system libva always matches the installed drivers. If they cannot be loaded,
-// the functions fail, so that creating the VA-API device fails and scrcpy
+// the functions fail, so that creating the VA-API device fails and wrappy
 // falls back to software decoding.
 
 #include "common.h"

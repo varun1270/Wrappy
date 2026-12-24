@@ -11,7 +11,7 @@ env:
   VERSION: ${{ github.event.inputs.name || github.ref_name }}
 
 jobs:
-  test-scrcpy-server:
+  test-wrappy-server:
     runs-on: ubuntu-latest
     env:
       GRADLE: gradle  # use native gradle instead of ./gradlew in scripts
@@ -25,10 +25,10 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Test scrcpy-server
+      - name: Test wrappy-server
         run: release/test_server.sh
 
-  build-scrcpy-server:
+  build-wrappy-server:
     runs-on: ubuntu-latest
     env:
       GRADLE: gradle  # use native gradle instead of ./gradlew in scripts
@@ -48,10 +48,10 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: scrcpy-server
-          path: release/work/build-server/server/scrcpy-server
+          name: wrappy-server
+          path: release/work/build-server/server/wrappy-server
 
-  test-build-scrcpy-server-without-gradle:
+  test-build-wrappy-server-without-gradle:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -247,7 +247,7 @@ jobs:
       - name: Check DLL dependencies
         run: |
             cd release/work/build-winarm64/dist
-            imports=$(llvm-objdump -p scrcpy.exe *.dll | sed -n 's/^ *DLL Name: //p' | sort -u)
+            imports=$(llvm-objdump -p wrappy.exe *.dll | sed -n 's/^ *DLL Name: //p' | sort -u)
             echo "$imports"
             # The binaries must not depend on DLLs provided by the MSYS2
             # toolchain, which are not part of the release
@@ -371,17 +371,17 @@ jobs:
 
   package-linux-x86_64:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - build-linux-x86_64
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download build-linux-x86_64
@@ -407,17 +407,17 @@ jobs:
 
   package-win32:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - build-win32
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download build-win32
@@ -443,17 +443,17 @@ jobs:
 
   package-win64:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - build-win64
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download build-win64
@@ -479,17 +479,17 @@ jobs:
 
   package-winarm64:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - build-winarm64
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download build-winarm64
@@ -515,17 +515,17 @@ jobs:
 
   package-macos-aarch64:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - build-macos-aarch64
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download build-macos-aarch64
@@ -551,17 +551,17 @@ jobs:
 
   package-macos-x86_64:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - build-macos-x86_64
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download build-macos
@@ -587,7 +587,7 @@ jobs:
 
   release:
     needs:
-      - build-scrcpy-server
+      - build-wrappy-server
       - package-linux-x86_64
       - package-win32
       - package-win64
@@ -599,10 +599,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download scrcpy-server
+      - name: Download wrappy-server
         uses: actions/download-artifact@v8
         with:
-          name: scrcpy-server
+          name: wrappy-server
           path: release/work/build-server/server/
 
       - name: Download release-linux-x86_64
@@ -650,5 +650,5 @@ jobs:
       - name: Upload release artifact
         uses: actions/upload-artifact@v7
         with:
-          name: scrcpy-release-${{ env.VERSION }}
+          name: wrappy-release-${{ env.VERSION }}
           path: release/output

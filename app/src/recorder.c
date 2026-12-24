@@ -18,7 +18,7 @@
 #define DOWNCAST_AUDIO(SINK) \
     container_of(SINK, struct sc_recorder, audio_packet_sink)
 
-static const AVRational SCRCPY_TIME_BASE = {1, 1000000}; // timestamps in us
+static const AVRational WRAPPY_TIME_BASE = {1, 1000000}; // timestamps in us
 
 static const AVOutputFormat *
 find_muxer(const char *name) {
@@ -95,7 +95,7 @@ sc_recorder_set_extradata(AVStream *ostream, const AVPacket *packet) {
 
 static inline void
 sc_recorder_rescale_packet(AVStream *stream, AVPacket *packet) {
-    av_packet_rescale_ts(packet, SCRCPY_TIME_BASE, stream->time_base);
+    av_packet_rescale_ts(packet, WRAPPY_TIME_BASE, stream->time_base);
 }
 
 static bool
@@ -158,7 +158,7 @@ sc_recorder_open_output_file(struct sc_recorder *recorder) {
     recorder->ctx->oformat = format;
 
     av_dict_set(&recorder->ctx->metadata, "comment",
-                "Recorded by scrcpy " SCRCPY_VERSION, 0);
+                "Recorded by wrappy " WRAPPY_VERSION, 0);
 
     LOGI("Recording started to %s file: %s", format_name, recorder->filename);
     return true;
@@ -506,7 +506,7 @@ sc_recorder_set_orientation(AVStream *stream, enum sc_orientation orientation) {
     assert(!sc_orientation_is_mirror(orientation));
 
     uint8_t *raw_data;
-#ifdef SCRCPY_LAVC_HAS_CODECPAR_CODEC_SIDEDATA
+#ifdef WRAPPY_LAVC_HAS_CODECPAR_CODEC_SIDEDATA
     AVPacketSideData *sd =
         av_packet_side_data_new(&stream->codecpar->coded_side_data,
                                 &stream->codecpar->nb_coded_side_data,
@@ -843,7 +843,7 @@ sc_recorder_start(struct sc_recorder *recorder) {
     }
 
     ok = sc_thread_create(&recorder->thread, run_recorder,
-                          "scrcpy-recorder", recorder);
+                          "wrappy-recorder", recorder);
     if (!ok) {
         LOGE("Could not start recorder thread");
         sc_recorder_close_output_file(recorder);

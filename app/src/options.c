@@ -2,7 +2,7 @@
 
 #include <stddef.h>
 
-const struct scrcpy_options scrcpy_options_default = {
+const struct wrappy_options wrappy_options_default = {
     .serial = NULL,
     .crop = NULL,
     .record_filename = NULL,
@@ -90,6 +90,7 @@ const struct scrcpy_options scrcpy_options_default = {
     .window_aspect_ratio_lock = true,
     .window_borderless = false,
     .phone_3d = false,
+    .phone_model = NULL,
     .phone_skin = NULL,
     .mipmaps = true,
     .stay_awake = false,

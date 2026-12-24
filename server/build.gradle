@@ -1,12 +1,12 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = 'com.genymobile.scrcpy'
+    namespace = 'com.wrappy'
     compileSdk = 37
     compileSdkMinor = 2
     buildToolsVersion = "37.0.0"
     defaultConfig {
-        applicationId = "com.genymobile.scrcpy"
+        applicationId = "com.wrappy"
         minSdkVersion 21
         targetSdkVersion 37
         versionCode 50200

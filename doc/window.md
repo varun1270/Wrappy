@@ -5,7 +5,7 @@
 To disable window (may be useful for recording or for playing audio only):
 
 ```bash
-scrcpy --no-window --record=file.mp4
+wrappy --no-window --record=file.mp4
 # Ctrl+C to interrupt
 ```
 
@@ -14,7 +14,7 @@ scrcpy --no-window --record=file.mp4
 By default, the window title is the device model. It can be changed:
 
 ```bash
-scrcpy --window-title='My device'
+wrappy --window-title='My device'
 ```
 
 It also updates the terminal title, unless `--no-terminal-title` is set.
@@ -24,14 +24,14 @@ It also updates the terminal title, unless `--no-terminal-title` is set.
 The initial window position and size may be specified:
 
 ```bash
-scrcpy --window-x=100 --window-y=100 --window-width=800 --window-height=600
+wrappy --window-x=100 --window-y=100 --window-width=800 --window-height=600
 ```
 
 By default, the window aspect ratio is preserved when resizing. To disable this
 behavior:
 
 ```bash
-scrcpy --no-window-aspect-ratio-lock
+wrappy --no-window-aspect-ratio-lock
 ```
 
 ## Background color
@@ -45,15 +45,15 @@ This can be changed:
 ```bash
 # Use the hexadecimal color code #234567
 # (r, g, b) = (0x23, 0x45, 0x67) = (35, 69, 103)
-scrcpy --fullscreen --background-color=#234567
+wrappy --fullscreen --background-color=#234567
 
 # The leading '#' is optional
-scrcpy --fullscreen --background-color=234567
+wrappy --fullscreen --background-color=234567
 
 # Hexadecimal color shorthand (3-digit form) is supported
-scrcpy --fullscreen --background-color=#567
+wrappy --fullscreen --background-color=#567
 # is equivalent to:
-scrcpy --fullscreen --background-color=#556677
+wrappy --fullscreen --background-color=#556677
 ```
 
 ## Borderless
@@ -61,16 +61,16 @@ scrcpy --fullscreen --background-color=#556677
 To disable window decorations:
 
 ```bash
-scrcpy --window-borderless
+wrappy --window-borderless
 ```
 
 ## 3D phone
 
-To display the device screen inside a 3D Samsung Galaxy S26 Ultra, in a
-transparent borderless window:
+To display the device screen inside a 3D phone, in a transparent borderless
+window:
 
 ```bash
-scrcpy --phone-3d
+wrappy --phone-3d
 ```
 
 | Action                        | How                                        |
@@ -88,11 +88,44 @@ The back and the sides of the phone can be wrapped in an image (PNG, JPEG or
 WebP), like a vinyl skin, with cutouts around the cameras, buttons and ports:
 
 ```bash
-scrcpy --phone-3d --phone-skin=artwork.jpg
+wrappy --phone-3d --phone-skin=artwork.jpg
 ```
 
 The image keeps its proportions: what does not fit the shape of the phone is
 cropped, equally on both sides.
+
+### Phones, skins and quick actions
+
+The dock beside the phone chooses the phone or the skin, flips the phone to see
+its back, sends Back, Home and Recent apps to the device, and closes the window.
+Drag the background of the dock to move the window.
+
+Choosing a phone or a skin turns the phone around and opens a sheet of cards.
+Hover a card to try it on the phone, and click to keep it. The phone sheet also
+has a row of colors: hover one to see it on the bare phone, click to keep it. Scroll over the sheet
+to see more cards. <kbd>Esc</kbd>, a click beside the phone or the same button
+closes the sheet and turns the phone back.
+
+The same choices are in the menu in the system tray (the menu bar on macOS),
+which also has Power, Volume, Fullscreen and "Show buttons".
+
+| Phone            | `--phone-model` | Colors |
+|------------------|-----------------|--------|
+| Galaxy S26 Ultra | `s26-ultra`     | Cobalt Violet, Black, White, Sky Blue, Silver Shadow, Pink Gold |
+| Pixel 10 Pro     | `pixel-10-pro`  | Moonstone, Obsidian, Porcelain, Jade |
+| iPhone 17 Pro    | `iphone-17-pro` | Cosmic Orange, Deep Blue, Silver |
+
+Only the colors the makers sell are offered (on screen, they are approximations).
+Each phone remembers its own. A skin covers the back, so the color then shows
+only around it.
+
+Only the look changes: the screen always mirrors the connected Android device.
+
+To add a skin, choose the "Add image" card and pick a file: it is copied into the skin
+library. "Open skins folder" in the menu shows this library.
+
+The phone, its color, the skin and whether the buttons are shown are remembered. Set
+`WRAPPY_PHONE3D_DIR` to store them (and the skins) in another directory.
 
 
 ## Always on top
@@ -100,7 +133,7 @@ cropped, equally on both sides.
 To keep the window always on top:
 
 ```bash
-scrcpy --always-on-top
+wrappy --always-on-top
 ```
 
 ## Fullscreen
@@ -108,8 +141,8 @@ scrcpy --always-on-top
 The app may be started directly in fullscreen:
 
 ```bash
-scrcpy --fullscreen
-scrcpy -f   # short version
+wrappy --fullscreen
+wrappy -f   # short version
 ```
 
 Fullscreen mode can then be toggled dynamically with <kbd>MOD</kbd>+<kbd>f</kbd>
@@ -118,11 +151,11 @@ or <kbd>F11</kbd> (see [shortcuts](shortcuts.md)).
 
 ## Disable screensaver
 
-By default, _scrcpy_ does not prevent the screensaver from running on the
+By default, _wrappy_ does not prevent the screensaver from running on the
 computer. To disable it:
 
 ```bash
-scrcpy --disable-screensaver
+wrappy --disable-screensaver
 ```
 
 
@@ -138,9 +171,9 @@ It is also possible to _stretch_ the content to fit the window without
 preserving the aspect ratio (`--render-fit=stretched`).
 
 ```bash
-scrcpy --render-fit=letterbox  # default
-scrcpy --render-fit=unscaled   # default for flex displays
-scrcpy --render-fit=stretched
+wrappy --render-fit=letterbox  # default
+wrappy --render-fit=unscaled   # default for flex displays
+wrappy --render-fit=stretched
 ```
 
 [letterbox]: https://en.wikipedia.org/wiki/Letterboxing_(filming)

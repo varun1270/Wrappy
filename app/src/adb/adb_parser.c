@@ -78,10 +78,6 @@ sc_adb_parse_device(char *line, struct sc_adb_device *device) {
     //  - first, parse all the trailing values until the device state,
     //    identified using a list of well-known values;
     //  - finally, treat the remaining leading token as the device serial.
-    //
-    // Refs:
-    //  - <https://github.com/Genymobile/scrcpy/issues/6248>
-    //  - <https://github.com/Genymobile/scrcpy/issues/3537>
     const char *state;
     const char *model = NULL;
     for (;;) {

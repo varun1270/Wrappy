@@ -9,10 +9,10 @@ If you encounter any error, the first step is to upgrade to the latest version.
 
 ## `adb` and USB issues
 
-`scrcpy` execute `adb` commands to initialize the connection with the device. If
-`adb` fails, then scrcpy will not work.
+`wrappy` execute `adb` commands to initialize the connection with the device. If
+`adb` fails, then wrappy will not work.
 
-This is typically not a bug in _scrcpy_, but a problem in your environment.
+This is typically not a bug in _wrappy_, but a problem in your environment.
 
 
 ### `adb` not found
@@ -69,14 +69,14 @@ In that case, you can either provide the identifier of the device you want to
 mirror:
 
 ```bash
-scrcpy -s 0123456789abcdef
+wrappy -s 0123456789abcdef
 ```
 
 Or request the single USB (or TCP/IP) device:
 
 ```bash
-scrcpy -d  # USB device
-scrcpy -e  # TCP/IP device
+wrappy -d  # USB device
+wrappy -e  # TCP/IP device
 ```
 
 Note that if your device is connected over TCP/IP, you might get this message:
@@ -85,10 +85,9 @@ Note that if your device is connected over TCP/IP, you might get this message:
 >     ERROR: "adb reverse" returned with value 1
 >     WARN: 'adb reverse' failed, fallback to 'adb forward'
 
-This is expected (due to a bug on old Android versions, see [#5]), but in that
-case, scrcpy fallbacks to a different method, which should work.
+This is expected (due to a bug on old Android versions, see #5), but in that
+case, wrappy fallbacks to a different method, which should work.
 
-[#5]: https://github.com/Genymobile/scrcpy/issues/5
 
 
 ### Conflicts between adb versions
@@ -99,62 +98,56 @@ This error occurs when you use several `adb` versions simultaneously. You must
 find the program using a different `adb` version, and use the same `adb` version
 everywhere.
 
-You could overwrite the `adb` binary in the other program, or ask _scrcpy_ to
+You could overwrite the `adb` binary in the other program, or ask _wrappy_ to
 use a specific `adb` binary, by setting the `ADB` environment variable:
 
 ```bash
 # in bash
 export ADB=/path/to/your/adb
-scrcpy
+wrappy
 ```
 
 ```cmd
 :: in cmd
 set ADB=C:\path\to\your\adb.exe
-scrcpy
+wrappy
 ```
 
 ```powershell
 # in PowerShell
 $env:ADB = 'C:\path\to\your\adb.exe'
-scrcpy
+wrappy
 ```
 
 
 ### Device disconnected
 
-If _scrcpy_ stops itself with the warning "Device disconnected", then the
+If _wrappy_ stops itself with the warning "Device disconnected", then the
 `adb` connection has been closed.
 
-Try with another USB cable or plug it into another USB port. See [#281] and
-[#283].
+Try with another USB cable or plug it into another USB port. See #281 and
+#283.
 
-[#281]: https://github.com/Genymobile/scrcpy/issues/281
-[#283]: https://github.com/Genymobile/scrcpy/issues/283
 
 
 ## OTG issues on Windows
 
-On Windows, if `scrcpy --otg` (or `--keyboard=aoa`/`--mouse=aoa`) results in:
+On Windows, if `wrappy --otg` (or `--keyboard=aoa`/`--mouse=aoa`) results in:
 
 >     ERROR: Could not find any USB device
 
 (or if only unrelated USB devices are detected), there might be drivers issues.
 
-Please read [#3654], in particular [this comment][#3654-comment1], [the next
-one][#3654-comment2] and [this one][#3654-comment3].
+Please read #3654, in particular this comment, the next
+one and this one.
 
-[#3654]: https://github.com/Genymobile/scrcpy/issues/3654
-[#3654-comment1]: https://github.com/Genymobile/scrcpy/issues/3654#issuecomment-1369278232
-[#3654-comment2]: https://github.com/Genymobile/scrcpy/issues/3654#issuecomment-1369295011
-[#3654-comment3]: https://github.com/Genymobile/scrcpy/issues/3654#issuecomment-2613219725
 
 
 ## Control issues
 
 ### Mouse and keyboard do not work
 
-On some devices, you may need to enable an option to allow [simulating input].
+On some devices, you may need to enable an option to allow simulating input.
 In developer options, enable:
 
 > **USB debugging (Security settings)**  
@@ -162,20 +155,17 @@ In developer options, enable:
 
 Rebooting the device is necessary once this option is set.
 
-[simulating input]: https://github.com/Genymobile/scrcpy/issues/70#issuecomment-373286323
 
 
 ### Special characters do not work
 
 The default text injection method is limited to ASCII characters. A trick allows
-to also inject some [accented characters][accented-characters],
-but that's all. See [#37].
+to also inject some accented characters,
+but that's all. See #37.
 
 To avoid the problem, [change the keyboard mode to simulate a physical
 keyboard][hid].
 
-[accented-characters]: https://blog.rom1v.com/2018/03/introducing-scrcpy/#handle-accented-characters
-[#37]: https://github.com/Genymobile/scrcpy/issues/37
 [hid]: doc/keyboard.md#physical-keyboard-simulation
 
 
@@ -190,25 +180,22 @@ By default, SDL uses x11 on Linux. The [video driver] can be changed via the
 
 ```bash
 export SDL_VIDEODRIVER=wayland
-scrcpy
+wrappy
 ```
 
 On some distributions (at least Fedora), the package `libdecor` must be
 installed manually.
 
-See issues [#2554] and [#2559].
+See issues #2554 and #2559.
 
-[#2554]: https://github.com/Genymobile/scrcpy/issues/2554
-[#2559]: https://github.com/Genymobile/scrcpy/issues/2559
 
 
 ### KWin compositor crashes
 
-On Plasma Desktop, compositor is disabled while _scrcpy_ is running.
+On Plasma Desktop, compositor is disabled while _wrappy_ is running.
 
-As a workaround, [disable "Block compositing"][kwin].
+As a workaround, disable "Block compositing".
 
-[kwin]: https://github.com/Genymobile/scrcpy/issues/114#issuecomment-378778613
 
 
 ## Crashes
@@ -228,8 +215,7 @@ then try with another [encoder](doc/video.md#encoder).
 
 ## Translations
 
-Translations of this FAQ in other languages are available in the [wiki].
+Translations of this FAQ in other languages are available in the wiki.
 
-[wiki]: https://github.com/Genymobile/scrcpy/wiki
 
 Only this FAQ file is guaranteed to be up-to-date.

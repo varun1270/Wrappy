@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "options.h"
+#include "phone3d_model.h"
 #include "util/log.h"
 #include "util/net.h"
 #include "util/str.h"
@@ -116,6 +117,7 @@ enum {
     OPT_VD_DESKTOP_MODE,
     OPT_PHONE_3D,
     OPT_PHONE_SKIN,
+    OPT_PHONE_MODEL,
 };
 
 struct sc_option {
@@ -155,7 +157,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_ALWAYS_ON_TOP,
         .longopt = "always-on-top",
-        .text = "Make scrcpy window always on top (above other windows).",
+        .text = "Make wrappy window always on top (above other windows).",
     },
     {
         .longopt_id = OPT_ANGLE,
@@ -308,7 +310,7 @@ static const struct sc_option options[] = {
         .argdesc = "id",
         .text = "Specify the device camera id to mirror.\n"
                 "The available camera ids can be listed by:\n"
-                "    scrcpy --list-cameras",
+                "    wrappy --list-cameras",
     },
     {
         .longopt_id = OPT_CAMERA_SIZE,
@@ -361,7 +363,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_DISABLE_SCREENSAVER,
         .longopt = "disable-screensaver",
-        .text = "Disable screensaver while scrcpy is running.",
+        .text = "Disable screensaver while wrappy is running.",
     },
     {
         .longopt_id = OPT_DISPLAY_ID,
@@ -369,7 +371,7 @@ static const struct sc_option options[] = {
         .argdesc = "id",
         .text = "Specify the device display id to mirror.\n"
                 "The available display ids can be listed by:\n"
-                "    scrcpy --list-displays\n"
+                "    wrappy --list-displays\n"
                 "Default is 0.",
     },
     {
@@ -490,7 +492,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_KILL_ADB_ON_CLOSE,
         .longopt = "kill-adb-on-close",
-        .text = "Kill adb when scrcpy terminates.",
+        .text = "Kill adb when wrappy terminates.",
     },
     {
         .longopt_id = OPT_LEGACY_PASTE,
@@ -641,7 +643,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_NO_CLEANUP,
         .longopt = "no-cleanup",
-        .text = "By default, scrcpy removes the server binary from the device "
+        .text = "By default, wrappy removes the server binary from the device "
                 "and restores the device state (show touches, stay awake and "
                 "power mode) on exit.\n"
                 "This option disables this cleanup."
@@ -649,7 +651,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_NO_CLIPBOARD_AUTOSYNC,
         .longopt = "no-clipboard-autosync",
-        .text = "By default, scrcpy automatically synchronizes the computer "
+        .text = "By default, wrappy automatically synchronizes the computer "
                 "clipboard to the device clipboard before injecting Ctrl+v, "
                 "and the device clipboard to the computer clipboard whenever "
                 "it changes.\n"
@@ -658,7 +660,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_NO_DOWNSIZE_ON_ERROR,
         .longopt = "no-downsize-on-error",
-        .text = "By default, on MediaCodec error, scrcpy automatically tries "
+        .text = "By default, on MediaCodec error, wrappy automatically tries "
                 "again with a lower definition.\n"
                 "This option disables this behavior.",
     },
@@ -717,7 +719,7 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_NO_WINDOW,
         .longopt = "no-window",
-        .text = "Disable scrcpy window. Implies --no-video-playback.",
+        .text = "Disable wrappy window. Implies --no-video-playback.",
     },
     {
         .longopt_id = OPT_NO_WINDOW_ASPECT_RATIO_LOCK,
@@ -771,13 +773,24 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_PHONE_3D,
         .longopt = "phone-3d",
-        .text = "Display the device screen inside a 3D Samsung Galaxy S26 "
-                "Ultra, in a transparent borderless window.\n"
+        .text = "Display the device screen inside a 3D phone, in a transparent "
+                "borderless window.\n"
                 "Drag the phone to rotate it (or scroll over it), double-click "
                 "it to face the screen again.\n"
                 "Its side buttons can be clicked.\n"
+                "The phone and its skin may be changed from the buttons beside "
+                "it or from the menu in the system tray, and are remembered.\n"
                 "Hold the shortcut modifier to move the window by dragging, or "
                 "to resize it by scrolling.",
+    },
+    {
+        .longopt_id = OPT_PHONE_MODEL,
+        .longopt = "phone-model",
+        .argdesc = "name",
+        .text = "Select the 3D phone: \"s26-ultra\", \"pixel-10-pro\" or "
+                "\"iphone-17-pro\".\n"
+                "Requires --phone-3d.\n"
+                "Default is the one used last time (\"s26-ultra\" initially).",
     },
     {
         .longopt_id = OPT_PHONE_SKIN,
@@ -785,12 +798,13 @@ static const struct sc_option options[] = {
         .argdesc = "file",
         .text = "Wrap the back and the sides of the 3D phone in an image, like "
                 "a vinyl skin.\n"
+                "The image is copied into the skin library.\n"
                 "Requires --phone-3d.",
     },
     {
         .longopt_id = OPT_POWER_OFF_ON_CLOSE,
         .longopt = "power-off-on-close",
-        .text = "Turn the device screen off when closing scrcpy.",
+        .text = "Turn the device screen off when closing wrappy.",
     },
     {
         .longopt_id = OPT_PREFER_TEXT,
@@ -875,8 +889,8 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_REQUIRE_AUDIO,
         .longopt = "require-audio",
-        .text = "By default, scrcpy mirrors only the video when audio capture "
-                "fails on the device. This option makes scrcpy fail if audio "
+        .text = "By default, wrappy mirrors only the video when audio capture "
+                "fails on the device. This option makes wrappy fail if audio "
                 "is enabled but does not work."
     },
     {
@@ -895,19 +909,19 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_SCREEN_OFF_TIMEOUT,
         .longopt = "screen-off-timeout",
         .argdesc = "seconds",
-        .text = "Set the screen off timeout while scrcpy is running (restore "
+        .text = "Set the screen off timeout while wrappy is running (restore "
                 "the initial value on exit).",
     },
     {
         .longopt_id = OPT_SHORTCUT_MOD,
         .longopt = "shortcut-mod",
         .argdesc = "key[+...][,...]",
-        .text = "Specify the modifiers to use for scrcpy shortcuts.\n"
+        .text = "Specify the modifiers to use for wrappy shortcuts.\n"
                 "Possible keys are \"lctrl\", \"rctrl\", \"lalt\", \"ralt\", "
                 "\"lsuper\" and \"rsuper\".\n"
                 "Several shortcut modifiers can be specified, separated by "
                 "','.\n"
-                "For example, to use either LCtrl or LSuper for scrcpy "
+                "For example, to use either LCtrl or LSuper for wrappy "
                 "shortcuts, pass \"lctrl,lsuper\".\n"
                 "Default is \"lalt,lsuper\" (left-Alt or left-Super).",
     },
@@ -919,18 +933,18 @@ static const struct sc_option options[] = {
                 "Add a '?' prefix to select an app whose name starts with the "
                 "given name, case-insensitive (retrieving app names on the "
                 "device may take some time):\n"
-                "    scrcpy --start-app=?firefox\n"
+                "    wrappy --start-app=?firefox\n"
                 "Add a '+' prefix to force-stop before starting the app:\n"
-                "    scrcpy --new-display --start-app=+org.mozilla.firefox\n"
+                "    wrappy --new-display --start-app=+org.mozilla.firefox\n"
                 "Both prefixes can be used, in that order:\n"
-                "    scrcpy --start-app=+?firefox",
+                "    wrappy --start-app=+?firefox",
     },
     {
         .shortopt = 't',
         .longopt = "show-touches",
         .text = "Enable \"show touches\" on start, restore the initial value "
                 "on exit.\n"
-                "It only shows physical touches (not clicks from scrcpy).",
+                "It only shows physical touches (not clicks from wrappy).",
     },
     {
         .longopt_id = OPT_TCPIP,
@@ -938,10 +952,10 @@ static const struct sc_option options[] = {
         .argdesc = "[+]ip[:port]",
         .optional_arg = true,
         .text = "Configure and connect the device over TCP/IP.\n"
-                "If a destination address is provided, then scrcpy connects to "
+                "If a destination address is provided, then wrappy connects to "
                 "this address before starting. The device must listen on the "
                 "given TCP port (default is 5555).\n"
-                "If no destination address is provided, then scrcpy attempts "
+                "If no destination address is provided, then wrappy attempts "
                 "to find the IP address of the current device (typically "
                 "connected over USB), enables TCP/IP mode, then connects to "
                 "this address before starting.\n"
@@ -957,7 +971,7 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_TUNNEL_HOST,
         .longopt = "tunnel-host",
         .argdesc = "ip",
-        .text = "Set the IP address of the adb tunnel to reach the scrcpy "
+        .text = "Set the IP address of the adb tunnel to reach the wrappy "
                 "server. This option automatically enables "
                 "--force-adb-forward.\n"
                 "Default is localhost.",
@@ -966,7 +980,7 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_TUNNEL_PORT,
         .longopt = "tunnel-port",
         .argdesc = "port",
-        .text = "Set the TCP port of the adb tunnel to reach the scrcpy "
+        .text = "Set the TCP port of the adb tunnel to reach the wrappy "
                 "server. This option automatically enables "
                 "--force-adb-forward.\n"
                 "Default is 0 (not forced): the local port used for "
@@ -975,7 +989,7 @@ static const struct sc_option options[] = {
     {
         .shortopt = 'v',
         .longopt = "version",
-        .text = "Print the version of scrcpy.",
+        .text = "Print the version of wrappy.",
     },
     {
         .shortopt = 'V',
@@ -1016,8 +1030,8 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_VD_NAME,
         .longopt = "vd-name",
         .argdesc = "name",
-        .text = "Set the name of the virtual display created by scrcpy.\n"
-                "Default is \"scrcpy\".",
+        .text = "Set the name of the virtual display created by wrappy.\n"
+                "Default is \"wrappy\".",
     },
     {
         .longopt_id = OPT_VIDEO_BUFFER,
@@ -1066,7 +1080,7 @@ static const struct sc_option options[] = {
     {
         .shortopt = 'w',
         .longopt = "stay-awake",
-        .text = "Keep the device on while scrcpy is running, when the device "
+        .text = "Keep the device on while wrappy is running, when the device "
                 "is plugged in.",
     },
     {
@@ -1290,11 +1304,11 @@ static const struct sc_envvar envvars[] = {
                 "--tcpip=<addr>) is specified",
     },
     {
-        .name = "SCRCPY_ICON_DIR",
+        .name = "WRAPPY_ICON_DIR",
         .text = "Path to the icon directory",
     },
     {
-        .name = "SCRCPY_SERVER_PATH",
+        .name = "WRAPPY_SERVER_PATH",
         .text = "Path to the server binary",
     },
 };
@@ -1570,7 +1584,7 @@ print_exit_status(const struct sc_exit_status *status, unsigned cols) {
 }
 
 void
-scrcpy_print_usage(const char *arg0) {
+wrappy_print_usage(const char *arg0) {
 #define SC_TERM_COLS_DEFAULT 80
     unsigned cols;
 
@@ -2584,9 +2598,9 @@ parse_hwdec_mode(const char *optarg, enum sc_hwdec_mode *mode) {
 }
 
 static bool
-parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
+parse_args_with_getopt(struct wrappy_cli_args *args, int argc, char *argv[],
                        const char *optstring, const struct option *longopts) {
-    struct scrcpy_options *opts = &args->opts;
+    struct wrappy_options *opts = &args->opts;
 
     optind = 0; // reset to start from the first argument in tests
 
@@ -2752,6 +2766,13 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
                 break;
             case OPT_PHONE_SKIN:
                 opts->phone_skin = optarg;
+                break;
+            case OPT_PHONE_MODEL:
+                if (sc_phone3d_model_find(optarg) < 0) {
+                    LOGE("Unsupported phone model: %s", optarg);
+                    return false;
+                }
+                opts->phone_model = optarg;
                 break;
             case OPT_PUSH_TARGET:
                 opts->push_target = optarg;
@@ -3078,8 +3099,8 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
 }
 
 static bool
-validate_args(struct scrcpy_cli_args *args) {
-    struct scrcpy_options *opts = &args->opts;
+validate_args(struct wrappy_cli_args *args) {
+    struct wrappy_options *opts = &args->opts;
 
     // If a TCP/IP address is provided, then tcpip must be enabled
     assert(opts->tcpip || !opts->tcpip_dst);
@@ -3140,7 +3161,7 @@ validate_args(struct scrcpy_cli_args *args) {
     }
 
     if (!opts->video && !otg) {
-        // If video is disabled, then scrcpy must exit on audio failure.
+        // If video is disabled, then wrappy must exit on audio failure.
         opts->require_audio = true;
     }
 
@@ -3286,6 +3307,11 @@ validate_args(struct scrcpy_cli_args *args) {
 
     if (opts->phone_skin && !opts->phone_3d) {
         LOGE("--phone-skin requires --phone-3d");
+        return false;
+    }
+
+    if (opts->phone_model && !opts->phone_3d) {
+        LOGE("--phone-model requires --phone-3d");
         return false;
     }
 
@@ -3713,13 +3739,13 @@ sc_get_pause_on_exit(int argc, char *argv[]) {
 
 #ifdef _WIN32
 /**
- * Attempt to detect whether the user launched scrcpy by double-clicking
- * scrcpy.exe in Windows Explorer.
+ * Attempt to detect whether the user launched wrappy by double-clicking
+ * wrappy.exe in Windows Explorer.
  *
  * If so, the console should remain open on error.
  */
 static bool
-scrcpy_launched_by_double_click(void) {
+wrappy_launched_by_double_click(void) {
     // No console window
     if (GetConsoleWindow() == NULL) {
         return false;
@@ -3740,7 +3766,7 @@ scrcpy_launched_by_double_click(void) {
 #endif
 
 bool
-scrcpy_init_from_argv(struct scrcpy_cli_args *args, int argc, char *argv[]) {
+wrappy_init_from_argv(struct wrappy_cli_args *args, int argc, char *argv[]) {
     struct sc_getopt_adapter adapter;
     if (!sc_getopt_adapter_init(&adapter)) {
         LOGW("Could not create getopt adapter");
@@ -3761,7 +3787,7 @@ scrcpy_init_from_argv(struct scrcpy_cli_args *args, int argc, char *argv[]) {
     if (args->pause_on_exit == SC_PAUSE_ON_EXIT_UNDEFINED) {
         args->pause_on_exit = SC_PAUSE_ON_EXIT_FALSE;
 #ifdef _WIN32
-        if (scrcpy_launched_by_double_click()) {
+        if (wrappy_launched_by_double_click()) {
             args->pause_on_exit = SC_PAUSE_ON_EXIT_IF_ERROR;
         }
 #endif

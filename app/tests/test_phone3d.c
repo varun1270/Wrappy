@@ -11,10 +11,14 @@
 static const struct sc_size PORTRAIT = {1080, 2400};
 static const struct sc_size LANDSCAPE = {2400, 1080};
 
+// the model the tests are run on
+static const struct sc_phone3d_model *model;
+
 static void
 init_phone(struct sc_phone3d *phone, struct sc_size content_size) {
     sc_phone3d_init(phone);
-    sc_phone3d_layout(phone, sc_phone3d_get_footprint(content_size),
+    sc_phone3d_set_model(phone, model);
+    sc_phone3d_layout(phone, sc_phone3d_get_footprint(phone, content_size),
                       content_size);
 }
 
@@ -42,7 +46,7 @@ static void test_front_view_is_exact(void) {
     struct sc_phone3d phone;
     init_phone(&phone, PORTRAIT);
 
-    struct sc_size viewport = sc_phone3d_get_footprint(PORTRAIT);
+    struct sc_size viewport = sc_phone3d_get_footprint(&phone, PORTRAIT);
     float x;
     float y;
     sc_phone3d_project(&phone, 0, 0, &x, &y);
@@ -72,7 +76,7 @@ static void test_back_view(void) {
     init_phone(&phone, PORTRAIT);
     phone.yaw = PI;
 
-    struct sc_size viewport = sc_phone3d_get_footprint(PORTRAIT);
+    struct sc_size viewport = sc_phone3d_get_footprint(&phone, PORTRAIT);
     float x = viewport.width / 2.f;
     float y = viewport.height / 2.f;
 
@@ -86,7 +90,7 @@ static void test_hit(void) {
     struct sc_phone3d phone;
     init_phone(&phone, PORTRAIT);
 
-    struct sc_size viewport = sc_phone3d_get_footprint(PORTRAIT);
+    struct sc_size viewport = sc_phone3d_get_footprint(&phone, PORTRAIT);
     assert(sc_phone3d_hit(&phone, 1, 1) == SC_PHONE3D_OUTSIDE);
 
     // the top bezel
@@ -94,24 +98,67 @@ static void test_hit(void) {
                           (viewport.height - PORTRAIT.height) / 2.f - 10)
             == SC_PHONE3D_BODY);
 
-    // turned to show the right side, where the buttons are
-    phone.yaw = -PI / 2;
+    // turned to show each side having volume and power buttons
     float volume_up = 0;
     float volume_down = 0;
     float power = 0;
-    for (float y = 0; y < viewport.height; y += 4) {
-        enum sc_phone3d_part part =
-            sc_phone3d_hit(&phone, viewport.width / 2.f, y);
-        if (part == SC_PHONE3D_VOLUME_UP) {
-            volume_up = y;
-        } else if (part == SC_PHONE3D_VOLUME_DOWN) {
-            volume_down = y;
-        } else if (part == SC_PHONE3D_POWER) {
-            power = y;
+    for (int side = -1; side <= 1; side += 2) {
+        phone.yaw = -side * PI / 2;
+        for (float y = 0; y < viewport.height; y += 4) {
+            enum sc_phone3d_part part =
+                sc_phone3d_hit(&phone, viewport.width / 2.f, y);
+            if (part == SC_PHONE3D_VOLUME_UP) {
+                volume_up = y;
+            } else if (part == SC_PHONE3D_VOLUME_DOWN) {
+                volume_down = y;
+            } else if (part == SC_PHONE3D_POWER) {
+                power = y;
+            }
         }
     }
-    // from top to bottom: volume up, volume down, power
-    assert(volume_up && volume_up < volume_down && volume_down < power);
+    assert(volume_up && volume_down && power);
+    assert(volume_up < volume_down);
+}
+
+// the room for the buttons must not stretch nor shift the screen
+static void test_side_width(void) {
+    struct sc_phone3d phone;
+    init_phone(&phone, PORTRAIT);
+    struct sc_size alone = sc_phone3d_get_footprint(&phone, PORTRAIT);
+
+    phone.side_width = 13;
+    struct sc_size viewport = sc_phone3d_get_footprint(&phone, PORTRAIT);
+    assert(viewport.width > alone.width);
+    assert(viewport.height == alone.height);
+
+    sc_phone3d_layout(&phone, viewport, PORTRAIT);
+    assert_round_trip(&phone);
+
+    // the phone stays where it is in the window without the buttons
+    float x;
+    float y;
+    sc_phone3d_project(&phone, 0, 0, &x, &y);
+    assert(fabsf(x - (alone.width - PORTRAIT.width) / 2.f) < 1.5f);
+    assert(fabsf(y - (alone.height - PORTRAIT.height) / 2.f) < 1.5f);
+}
+
+static void test_models(void) {
+    for (int i = 0; i < SC_PHONE3D_MODEL_COUNT; ++i) {
+        const struct sc_phone3d_model *m = &sc_phone3d_models[i];
+        assert(sc_phone3d_model_find(m->id) == i);
+
+        assert(m->color_count > 0 && m->color_count <= SC_PHONE3D_MAX_COLORS);
+        for (int c = 0; c < m->color_count; ++c) {
+            assert(sc_phone3d_color_find(m, m->colors[c].id) == c);
+
+            struct sc_phone3d_model painted;
+            sc_phone3d_model_paint(&painted, m, c);
+            assert(painted.frame.r == m->colors[c].frame[0]);
+            assert(painted.frame.specular == m->frame.specular);
+        }
+        assert(sc_phone3d_color_find(m, "unknown") == -1);
+    }
+    assert(sc_phone3d_model_find("unknown") == -1);
 }
 
 static void test_rotated_views_fit_window(void) {
@@ -119,7 +166,8 @@ static void test_rotated_views_fit_window(void) {
     for (int c = 0; c < 2; ++c) {
         struct sc_phone3d phone;
         init_phone(&phone, contents[c]);
-        struct sc_size viewport = sc_phone3d_get_footprint(contents[c]);
+        struct sc_size viewport =
+            sc_phone3d_get_footprint(&phone, contents[c]);
 
         for (float yaw = -PI; yaw <= PI; yaw += 0.3f) {
             for (float pitch = -PI / 2; pitch <= PI / 2; pitch += 0.3f) {
@@ -138,8 +186,10 @@ static void test_rotated_views_fit_window(void) {
 }
 
 static void test_footprint(void) {
-    struct sc_size portrait = sc_phone3d_get_footprint(PORTRAIT);
-    struct sc_size landscape = sc_phone3d_get_footprint(LANDSCAPE);
+    struct sc_phone3d phone;
+    init_phone(&phone, PORTRAIT);
+    struct sc_size portrait = sc_phone3d_get_footprint(&phone, PORTRAIT);
+    struct sc_size landscape = sc_phone3d_get_footprint(&phone, LANDSCAPE);
     assert(portrait.width > PORTRAIT.width);
     assert(portrait.height > PORTRAIT.height);
     assert(landscape.width == portrait.height);
@@ -164,13 +214,18 @@ int main(int argc, char *argv[]) {
     (void) argc;
     (void) argv;
 
-    test_front_view_is_exact();
-    test_round_trip();
-    test_back_view();
-    test_hit();
-    test_footprint();
-    test_rotated_views_fit_window();
-    test_rotation();
+    test_models();
+    for (int i = 0; i < SC_PHONE3D_MODEL_COUNT; ++i) {
+        model = &sc_phone3d_models[i];
+        test_front_view_is_exact();
+        test_round_trip();
+        test_back_view();
+        test_hit();
+        test_footprint();
+        test_side_width();
+        test_rotated_views_fit_window();
+        test_rotation();
+    }
 
     return 0;
 }

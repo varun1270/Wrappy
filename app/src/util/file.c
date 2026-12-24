@@ -33,7 +33,6 @@ sc_file_get_local_path(const char *name) {
 
     // dirname() does not work correctly everywhere, so get the parent
     // directory manually.
-    // See <https://github.com/Genymobile/scrcpy/issues/2619>
     char *p = strrchr(executable_path, SC_PATH_SEPARATOR);
     if (!p) {
         LOGE("Unexpected executable path: \"%s\" (it should contain a '%c')",

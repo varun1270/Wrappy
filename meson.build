@@ -1,4 +1,4 @@
-project('scrcpy', 'c',
+project('wrappy', 'c',
         version: '5.2',
         meson_version: '>= 0.49',
         default_options: [

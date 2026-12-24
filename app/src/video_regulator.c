@@ -147,7 +147,7 @@ sc_video_regulator_frame_sink_open(struct sc_frame_sink *sink,
         return false;
     }
 
-    bool ok = sc_thread_create(&vr->thread, run_buffering, "scrcpy-vruf", vr);
+    bool ok = sc_thread_create(&vr->thread, run_buffering, "wrappy-vruf", vr);
     if (!ok) {
         LOGE("Could not start buffering thread");
         sc_frame_source_sinks_close(&vr->frame_source);

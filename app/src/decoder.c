@@ -505,8 +505,8 @@ sc_decoder_init(struct sc_decoder *decoder, const char *name,
 bool
 sc_decoder_start(struct sc_decoder *decoder) {
     char thread_name[16];
-    // "scrcpy-vid-dec" or "scrcpy-aud-dec"
-    snprintf(thread_name, sizeof(thread_name), "scrcpy-%.3s-dec",
+    // "wrappy-vid-dec" or "wrappy-aud-dec"
+    snprintf(thread_name, sizeof(thread_name), "wrappy-%.3s-dec",
              decoder->name);
     bool ok = sc_thread_create(&decoder->thread, run_decoder, thread_name,
                                decoder);

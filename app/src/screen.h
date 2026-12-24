@@ -19,6 +19,9 @@
 #include "mouse_capture.h"
 #include "options.h"
 #include "phone3d.h"
+#include "phone3d_menu.h"
+#include "phone3d_settings.h"
+#include "phone3d_ui.h"
 #include "texture.h"
 #include "trait/key_processor.h"
 #include "trait/frame_sink.h"
@@ -79,6 +82,12 @@ struct sc_screen {
 
     bool phone_3d; // display the screen inside a 3D phone
     struct sc_phone3d phone;
+    // only initialized if phone_3d is set
+    struct sc_phone3d_settings phone_settings;
+    struct sc_phone3d_ui phone_ui;
+    struct sc_phone3d_menu phone_menu;
+    int phone_skin_shown; // the skin on the phone, which may be a preview
+    bool phone_tick_pending; // the next animation step is scheduled
 
     struct sc_size frame_size;
     struct sc_size content_size; // rotated frame_size
@@ -147,6 +156,7 @@ struct sc_screen_params {
     bool window_aspect_ratio_lock;
     bool window_borderless;
     bool phone_3d;
+    const char *phone_model; // id of the 3D phone, or NULL
     const char *phone_skin; // image wrapping the 3D phone, or NULL
 
     enum sc_render_fit render_fit;

@@ -15,11 +15,14 @@
 
 #define DOWNCAST(SINK) container_of(SINK, struct sc_screen, frame_sink)
 
+#define PHONE3D_IMAGE_FILTERS "png;jpg;jpeg;webp"
+
 // the size the window must fit: the content itself, or the 3D phone around it
 static inline struct sc_size
 get_layout_size(struct sc_screen *screen, struct sc_size content_size) {
-    return screen->phone_3d ? sc_phone3d_get_footprint(content_size)
-                            : content_size;
+    return screen->phone_3d
+         ? sc_phone3d_get_footprint(&screen->phone, content_size)
+         : content_size;
 }
 
 static void
@@ -289,6 +292,12 @@ sc_screen_update_content_rect(struct sc_screen *screen) {
                          &screen->rect);
 }
 
+static void
+sc_screen_sync_phone3d(struct sc_screen *screen);
+
+static void
+sc_screen_schedule_phone3d_tick(struct sc_screen *screen);
+
 // render the texture to the renderer
 //
 // Set the update_content_rect flag if the window or content size may have
@@ -315,6 +324,11 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
                          : sc_texture_get(&screen->tex);
 
     if (screen->phone_3d) {
+        sc_screen_sync_phone3d(screen);
+        sc_phone3d_ui_prepare(&screen->phone_ui, renderer,
+                              sc_screen_get_window_size(screen),
+                              screen->phone.landscape);
+
         struct sc_size frame_size;
         if (texture && !screen->is_icon_active) {
             frame_size = sc_texture_get_frame_size(&screen->tex);
@@ -381,6 +395,9 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
 
 end:
     sc_sdl_render_present(renderer);
+    if (screen->phone_3d) {
+        sc_screen_schedule_phone3d_tick(screen);
+    }
 }
 
 static void
@@ -556,6 +573,120 @@ sc_screen_frame_sink_push_session(struct sc_frame_sink *sink,
     return SC_SINK_OK;
 }
 
+// the chosen color of the chosen phone
+static const struct sc_phone3d_color *
+sc_screen_get_phone3d_color(const struct sc_screen *screen) {
+    const struct sc_phone3d_settings *settings = &screen->phone_settings;
+    int model = settings->model;
+    return &sc_phone3d_models[model].colors[settings->colors[model]];
+}
+
+// put a skin of the library on the phone, or remove it if skin is -1
+static void
+sc_screen_apply_phone3d_skin(struct sc_screen *screen, int skin) {
+    SDL_Surface *image = skin < 0 ? NULL
+        : sc_phone3d_settings_load_skin(&screen->phone_settings, skin);
+    sc_phone3d_ui_set_theme(&screen->phone_ui, image,
+                            sc_screen_get_phone3d_color(screen)->frame);
+    sc_phone3d_set_skin(&screen->phone, image);
+    screen->phone_skin_shown = skin;
+}
+
+// put on the phone what is chosen, or what is being tried on
+static void
+sc_screen_sync_phone3d(struct sc_screen *screen) {
+    const struct sc_phone3d_settings *settings = &screen->phone_settings;
+    const struct sc_phone3d_ui *ui = &screen->phone_ui;
+
+    int model = ui->preview_model != SC_PHONE3D_NO_PREVIEW
+              ? ui->preview_model : settings->model;
+    if (screen->phone.model != &sc_phone3d_models[model]) {
+        sc_phone3d_set_model(&screen->phone, &sc_phone3d_models[model]);
+    }
+
+    // the colors offered are the ones of the chosen model
+    int color = ui->preview_color != SC_PHONE3D_NO_PREVIEW
+                    && model == settings->model
+              ? ui->preview_color : settings->colors[model];
+    if (screen->phone.color != color) {
+        sc_phone3d_set_color(&screen->phone, color);
+    }
+
+    int skin = ui->preview_skin != SC_PHONE3D_NO_PREVIEW
+             ? ui->preview_skin : settings->skin;
+    if (screen->phone_skin_shown != skin) {
+        sc_screen_apply_phone3d_skin(screen, skin);
+    }
+}
+
+static Uint32 SDLCALL
+sc_screen_on_phone3d_timer(void *userdata, SDL_TimerID id, Uint32 interval) {
+    (void) userdata;
+    (void) id;
+    (void) interval;
+
+    bool ok = sc_push_event(SC_EVENT_PHONE3D_TICK);
+    (void) ok; // ignore failure
+    return 0; // one shot
+}
+
+static void
+sc_screen_schedule_phone3d_tick(struct sc_screen *screen) {
+    if (!screen->phone_tick_pending
+            && sc_phone3d_ui_is_animating(&screen->phone_ui)) {
+        screen->phone_tick_pending =
+            SDL_AddTimer(15, sc_screen_on_phone3d_timer, NULL);
+    }
+}
+
+static void
+sc_screen_init_phone3d(struct sc_screen *screen,
+                       const struct sc_screen_params *params) {
+    struct sc_phone3d_settings *settings = &screen->phone_settings;
+    sc_phone3d_settings_init(settings);
+
+    // the command line takes precedence over the saved choices
+    if (params->phone_model) {
+        settings->model = sc_phone3d_model_find(params->phone_model);
+        assert(settings->model >= 0);
+    }
+    SDL_Surface *fallback = NULL;
+    if (params->phone_skin) {
+        int skin = sc_phone3d_settings_add_skin(settings, params->phone_skin);
+        settings->skin = skin;
+        if (skin < 0) {
+            // not in the library, but it may still be displayed
+            fallback = sc_icon_load_image(params->phone_skin);
+            if (!fallback) {
+                LOGW("Could not load the phone skin: %s", params->phone_skin);
+            }
+        }
+    }
+    if (params->phone_model || params->phone_skin) {
+        sc_phone3d_settings_save(settings);
+    }
+
+    sc_phone3d_set_model(&screen->phone, &sc_phone3d_models[settings->model]);
+    sc_phone3d_set_color(&screen->phone, settings->colors[settings->model]);
+    screen->phone.side_width = settings->buttons ? SC_PHONE3D_UI_WIDTH : 0;
+
+    bool control = screen->controller && !screen->camera;
+    sc_phone3d_ui_init(&screen->phone_ui, settings, &screen->phone, control);
+    screen->phone_tick_pending = false;
+    if (fallback) {
+        sc_phone3d_ui_set_theme(&screen->phone_ui, fallback,
+                                sc_screen_get_phone3d_color(screen)->frame);
+        sc_phone3d_set_skin(&screen->phone, fallback);
+        screen->phone_skin_shown = settings->skin; // -1, nothing to sync
+    } else {
+        sc_screen_apply_phone3d_skin(screen, settings->skin);
+    }
+    screen->phone.overlay = sc_phone3d_ui_render;
+    screen->phone.overlay_userdata = &screen->phone_ui;
+
+    sc_phone3d_menu_init(&screen->phone_menu, settings, control);
+}
+
 bool
 sc_screen_init(struct sc_screen *screen,
                const struct sc_screen_params *params) {
@@ -576,14 +707,6 @@ sc_screen_init(struct sc_screen *screen,
     screen->flex_display = params->flex_display;
     screen->phone_3d = params->phone_3d && params->video;
     sc_phone3d_init(&screen->phone);
-    if (screen->phone_3d && params->phone_skin) {
-        SDL_Surface *skin = sc_icon_load_image(params->phone_skin);
-        if (skin) {
-            sc_phone3d_set_skin(&screen->phone, skin);
-        } else {
-            LOGW("Could not load the phone skin: %s", params->phone_skin);
-        }
-    }
 
     screen->bg.r = (params->background_color >> 16) & 0xFF;
     screen->bg.g = (params->background_color >> 8) & 0xFF;
@@ -723,7 +846,7 @@ sc_screen_init(struct sc_screen *screen,
 
     screen->icon_tex = NULL;
     screen->is_icon_active = false;
-    SDL_Surface *icon = sc_icon_load(SC_ICON_FILENAME_SCRCPY);
+    SDL_Surface *icon = sc_icon_load(SC_ICON_FILENAME_WRAPPY);
     if (icon) {
         if (!SDL_SetWindowIcon(screen->window, icon)) {
             LOGW("Could not set window icon: %s", SDL_GetError());
@@ -809,6 +932,10 @@ sc_screen_init(struct sc_screen *screen,
             // Capture mouse immediately if video mirroring is disabled
             sc_mouse_capture_set_active(&screen->mc, true);
         }
+    }
+
+    if (screen->phone_3d) {
+        sc_screen_init_phone3d(screen, params);
     }
 
     return true;
@@ -913,6 +1040,11 @@ sc_screen_destroy(struct sc_screen *screen) {
         sc_disconnect_destroy(&screen->disconnect);
     }
     sc_texture_destroy(&screen->tex);
+    if (screen->phone_3d) {
+        sc_phone3d_menu_destroy(&screen->phone_menu);
+        sc_phone3d_ui_destroy(&screen->phone_ui);
+        sc_phone3d_settings_destroy(&screen->phone_settings);
+    }
     sc_phone3d_destroy(&screen->phone);
     av_frame_free(&screen->frame);
     if (screen->resume_frame) {
@@ -1068,8 +1200,7 @@ sc_screen_apply_frame(struct sc_screen *screen, bool can_resize) {
     ok = sc_texture_update(&screen->tex, frame);
     if (!ok) {
         // The texture creation or update may fail in some cases, for example on
-        // Windows with D3D9 when the window is minimized:
-        // <https://github.com/Genymobile/scrcpy/issues/3947>
+        // Windows with D3D9 when the window is minimized.
         //
         // This is not a fatal error.
         LOGW("Could not update the texture");
@@ -1297,6 +1428,319 @@ sc_screen_scale_window(struct sc_screen *screen, float factor) {
     sc_sdl_set_window_position(screen->window, pos);
 }
 
+// Change what is around the screen, and resize the window accordingly, keeping
+// the scale of the phone
+static void
+sc_screen_change_phone3d(struct sc_screen *screen,
+                         const struct sc_phone3d_model *old_model,
+                         const struct sc_phone3d_model *model,
+                         float side_width) {
+    bool landscape = screen->phone.landscape;
+    float old_w;
+    float old_h;
+    struct sc_phone3d old = screen->phone;
+    old.model = old_model;
+    sc_phone3d_get_frame_size(&old, landscape, &old_w, &old_h);
+    bool same_model = model == old_model;
+
+    if (model != screen->phone.model) {
+        sc_phone3d_set_model(&screen->phone, model);
+    }
+    screen->phone.side_width = side_width;
+
+    if (!screen->window_shown) {
+        return;
+    }
+
+    if (is_windowed(screen)) {
+        float new_w;
+        float new_h;
+        sc_phone3d_get_frame_size(&screen->phone, landscape, &new_w, &new_h);
+
+        struct sc_size size = sc_sdl_get_window_size(screen->window);
+        struct sc_point pos = sc_sdl_get_window_position(screen->window);
+        float scale = (float) size.height / old_h;
+        struct sc_size new_size = {
+            .width = scale * new_w + 0.5f,
+            .height = scale * new_h + 0.5f,
+        };
+        // the phone stays at the same place when the buttons are toggled
+        if (!same_model) {
+            pos.x += (size.width - new_size.width) / 2;
+            pos.y += (size.height - new_size.height) / 2;
+        }
+
+        set_aspect_ratio(screen, screen->content_size);
+        sc_sdl_set_window_size(screen->window, new_size);
+        sc_sdl_set_window_position(screen->window, pos);
+    } else {
+        set_aspect_ratio(screen, screen->content_size);
+    }
+}
+
+static void SDLCALL
+sc_screen_on_skin_chosen(void *userdata, const char *const *files,
+                         int filter) {
+    (void) userdata;
+    (void) filter;
+
+    if (!files) {
+        LOGW("Could not choose an image: %s", SDL_GetError());
+        return;
+    }
+    if (!files[0]) {
+        return; // canceled
+    }
+
+    // possibly called from another thread
+    char *path = SDL_strdup(files[0]);
+    if (path && !sc_push_event_with_data(SC_EVENT_PHONE3D_SKIN_CHOSEN, path)) {
+        SDL_free(path);
+    }
+}
+
+static void
+sc_screen_press_phone3d_key(struct sc_screen *screen,
+                            enum android_keycode keycode) {
+    sc_input_manager_press_button(&screen->im, keycode, SC_ACTION_DOWN);
+    sc_input_manager_press_button(&screen->im, keycode, SC_ACTION_UP);
+}
+
+// perform what has been asked from the buttons or from the menu
+static void
+sc_screen_run_phone3d_action(struct sc_screen *screen,
+                             struct sc_phone3d_action action) {
+    struct sc_phone3d_settings *settings = &screen->phone_settings;
+    struct sc_phone3d_ui *ui = &screen->phone_ui;
+    // the settings have changed
+    bool changed = false;
+
+    switch (action.type) {
+        case SC_PHONE3D_ACTION_NONE:
+            break;
+        case SC_PHONE3D_ACTION_SELECT_MODEL: {
+            assert(action.index >= 0 && action.index < SC_PHONE3D_MODEL_COUNT);
+            const struct sc_phone3d_model *old =
+                &sc_phone3d_models[settings->model];
+            settings->model = action.index;
+            sc_screen_change_phone3d(screen, old,
+                                     &sc_phone3d_models[action.index],
+                                     screen->phone.side_width);
+            // the accent color of a bare phone is the one of its frame
+            sc_phone3d_ui_set_theme(ui, screen->phone.skin_image,
+                                    sc_screen_get_phone3d_color(screen)->frame);
+            changed = true;
+            break;
+        }
+        case SC_PHONE3D_ACTION_SELECT_COLOR: {
+            const struct sc_phone3d_model *model =
+                &sc_phone3d_models[settings->model];
+            // the menu may be late on the chosen model
+            if (action.index < 0 || action.index >= model->color_count) {
+                break;
+            }
+            settings->colors[settings->model] = action.index;
+            sc_phone3d_ui_set_theme(ui, screen->phone.skin_image,
+                                    model->colors[action.index].frame);
+            changed = true;
+            break;
+        }
+        case SC_PHONE3D_ACTION_SELECT_SKIN:
+            if (action.index >= settings->skin_count) {
+                break;
+            }
+            settings->skin = action.index;
+            changed = true;
+            break;
+        case SC_PHONE3D_ACTION_ADD_SKIN: {
+            static const SDL_DialogFileFilter filters[] = {
+                {"Images", PHONE3D_IMAGE_FILTERS},
+            };
+            SDL_ShowOpenFileDialog(sc_screen_on_skin_chosen, NULL, NULL,
+                                   filters, ARRAY_LEN(filters), NULL, false);
+            break;
+        }
+        case SC_PHONE3D_ACTION_OPEN_SKINS_FOLDER:
+            if (settings->skins_dir) {
+                char *url;
+                if (SDL_asprintf(&url, "file://%s", settings->skins_dir) >= 0) {
+                    if (!SDL_OpenURL(url)) {
+                        LOGW("Could not open the folder: %s", SDL_GetError());
+                    }
+                    SDL_free(url);
+                }
+            }
+            break;
+        case SC_PHONE3D_ACTION_FLIP:
+            sc_phone3d_ui_close_panel(ui);
+            sc_phone3d_ui_flip(ui);
+            break;
+        case SC_PHONE3D_ACTION_BACK:
+            sc_screen_press_phone3d_key(screen, AKEYCODE_BACK);
+            break;
+        case SC_PHONE3D_ACTION_HOME:
+            sc_screen_press_phone3d_key(screen, AKEYCODE_HOME);
+            break;
+        case SC_PHONE3D_ACTION_APP_SWITCH:
+            sc_screen_press_phone3d_key(screen, AKEYCODE_APP_SWITCH);
+            break;
+        case SC_PHONE3D_ACTION_POWER:
+            sc_screen_press_phone3d_key(screen, AKEYCODE_POWER);
+            break;
+        case SC_PHONE3D_ACTION_VOLUME_UP:
+            sc_screen_press_phone3d_key(screen, AKEYCODE_VOLUME_UP);
+            break;
+        case SC_PHONE3D_ACTION_VOLUME_DOWN:
+            sc_screen_press_phone3d_key(screen, AKEYCODE_VOLUME_DOWN);
+            break;
+        case SC_PHONE3D_ACTION_TOGGLE_BUTTONS:
+            settings->buttons = !settings->buttons;
+            sc_phone3d_ui_close_panel(ui);
+            sc_screen_change_phone3d(screen,
+                                     &sc_phone3d_models[settings->model],
+                                     &sc_phone3d_models[settings->model],
+                                     settings->buttons ? SC_PHONE3D_UI_WIDTH
+                                                       : 0);
+            changed = true;
+            break;
+        case SC_PHONE3D_ACTION_FULLSCREEN:
+            sc_screen_toggle_fullscreen(screen);
+            break;
+        case SC_PHONE3D_ACTION_QUIT: {
+            bool ok = sc_push_event(SDL_EVENT_QUIT);
+            (void) ok; // the error is logged
+            break;
+        }
+    }
+
+    if (changed) {
+        sc_phone3d_settings_save(settings);
+        sc_phone3d_menu_update(&screen->phone_menu, settings);
+    }
+
+    if (screen->window_shown) {
+        sc_screen_render(screen, true);
+    }
+}
+
+static void
+sc_screen_add_phone3d_skin(struct sc_screen *screen, const char *path) {
+    int skin = sc_phone3d_settings_add_skin(&screen->phone_settings, path);
+    if (skin < 0) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Wrappy",
+                                 "This image could not be used as a skin.\n"
+                                 "Please choose a PNG, JPEG or WebP file.",
+                                 NULL);
+        return;
+    }
+
+    // the image of a name already there may have been replaced
+    sc_phone3d_ui_reset_skins(&screen->phone_ui);
+    screen->phone_skin_shown = SC_PHONE3D_NO_PREVIEW;
+    struct sc_phone3d_action action = {SC_PHONE3D_ACTION_SELECT_SKIN, skin};
+    sc_screen_run_phone3d_action(screen, action);
+}
+
+// Handle the events acting on the buttons and on the panel. Return true if the
+// event is consumed.
+static bool
+sc_screen_handle_phone3d_ui_event(struct sc_screen *screen,
+                                  const SDL_Event *event) {
+    struct sc_phone3d_ui *ui = &screen->phone_ui;
+    struct sc_phone3d *phone = &screen->phone;
+
+    // the drags started on the phone or on the screen go on over the buttons
+    if (phone->drag != SC_PHONE3D_DRAG_NONE) {
+        return false;
+    }
+
+    float density = sc_sdl_get_window_pixel_density(screen->window);
+
+    switch (event->type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+            float x = event->button.x * density;
+            float y = event->button.y * density;
+            if (event->button.which == SDL_TOUCH_MOUSEID) {
+                return false;
+            }
+            if (!sc_phone3d_ui_captures(ui, x, y)) {
+                // the phone may still be rotated while trying things on, but a
+                // click beside it closes the sheet
+                if (ui->panel != SC_PHONE3D_PANEL_NONE
+                        && sc_screen_get_phone3d_part(screen, event->button.x,
+                                                      event->button.y)
+                            == SC_PHONE3D_OUTSIDE) {
+                    sc_phone3d_ui_close_panel(ui);
+                    sc_screen_render(screen, false);
+                    return true;
+                }
+                sc_phone3d_ui_interrupt_turn(ui);
+                return false;
+            }
+            if (event->button.button == SDL_BUTTON_LEFT) {
+                if (sc_phone3d_ui_press(ui, x, y)) {
+                    phone->drag = SC_PHONE3D_DRAG_MOVE;
+                    phone->move_x = event->button.x;
+                    phone->move_y = event->button.y;
+                }
+                sc_screen_render(screen, false);
+            }
+            return true;
+        }
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            float x = event->button.x * density;
+            float y = event->button.y * density;
+            if (event->button.button != SDL_BUTTON_LEFT) {
+                return sc_phone3d_ui_captures(ui, x, y);
+            }
+            bool captured = ui->pressed >= 0 || sc_phone3d_ui_captures(ui, x, y);
+            struct sc_phone3d_action action = sc_phone3d_ui_release(ui, x, y);
+            if (captured) {
+                sc_screen_run_phone3d_action(screen, action);
+            }
+            return captured;
+        }
+        case SDL_EVENT_MOUSE_MOTION: {
+            float x = event->motion.x * density;
+            float y = event->motion.y * density;
+            if (sc_phone3d_ui_hover(ui, x, y)) {
+                sc_screen_render(screen, false);
+            }
+            return sc_phone3d_ui_captures(ui, x, y);
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            float x = event->wheel.mouse_x * density;
+            float y = event->wheel.mouse_y * density;
+            if (sc_screen_is_shortcut_mod_pressed(screen)
+                    || !sc_phone3d_ui_captures(ui, x, y)) {
+                return false;
+            }
+            sc_phone3d_ui_scroll(ui, event->wheel.x - event->wheel.y);
+            sc_screen_render(screen, false);
+            return true;
+        }
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            if (sc_phone3d_ui_hover(ui, -1, -1)) {
+                sc_screen_render(screen, false);
+            }
+            return false;
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            // Escape closes the panel instead of being sent to the device
+            if (event->key.key != SDLK_ESCAPE
+                    || ui->panel == SC_PHONE3D_PANEL_NONE) {
+                return false;
+            }
+            if (event->type == SDL_EVENT_KEY_DOWN) {
+                sc_phone3d_ui_close_panel(ui);
+                sc_screen_render(screen, false);
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
 // Handle the pointer events which act on the 3D phone rather than on the device
 // screen. Return true if the event is consumed.
 static bool
@@ -1479,6 +1923,23 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
         case SDL_EVENT_WINDOW_EXPOSED:
             sc_screen_render(screen, true);
             return true;
+        case SC_EVENT_PHONE3D_ACTION:
+            assert(screen->phone_3d);
+            sc_screen_run_phone3d_action(
+                    screen, sc_phone3d_menu_decode(event->user.data1));
+            return true;
+        case SC_EVENT_PHONE3D_TICK:
+            screen->phone_tick_pending = false;
+            sc_phone3d_ui_step(&screen->phone_ui);
+            if (screen->window_shown) {
+                sc_screen_render(screen, false);
+            }
+            return true;
+        case SC_EVENT_PHONE3D_SKIN_CHOSEN:
+            assert(screen->phone_3d);
+            sc_screen_add_phone3d_skin(screen, event->user.data1);
+            SDL_free(event->user.data1);
+            return true;
 // If defined, then the actions are already performed by the event watcher
 #ifndef CONTINUOUS_RESIZING_WORKAROUND
         case SDL_EVENT_WINDOW_RESIZED:
@@ -1539,7 +2000,8 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
 
     if (screen->phone_3d && screen->window_shown
             && !sc_screen_is_relative_mode(screen)
-            && sc_screen_handle_phone3d_event(screen, event)) {
+            && (sc_screen_handle_phone3d_ui_event(screen, event)
+                || sc_screen_handle_phone3d_event(screen, event))) {
         // The event acted on the 3D phone
         return true;
     }
@@ -1607,7 +2069,8 @@ sc_screen_content_contains(struct sc_screen *screen, float x, float y) {
     y *= scale;
 
     if (screen->phone_3d) {
-        return sc_phone3d_hit(&screen->phone, x, y) == SC_PHONE3D_SCREEN;
+        return !sc_phone3d_ui_captures(&screen->phone_ui, x, y)
+            && sc_phone3d_hit(&screen->phone, x, y) == SC_PHONE3D_SCREEN;
     }
 
     SDL_FRect *r = &screen->rect;

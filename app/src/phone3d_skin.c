@@ -61,35 +61,43 @@ create_texture(SDL_Renderer *renderer, const uint8_t *pixels, int w, int h) {
 
 // the color of the back, from the top (t = 0) to the bottom (t = 1)
 static struct rgb
-get_back_gradient(float t) {
+get_back_gradient(const struct sc_phone3d_model *model, float t) {
     static const float stops[] = {0, 0.18f, 0.40f, 0.62f, 0.82f, 1};
-    static const struct rgb colors[] = {
-        {180, 179, 209},
-        {162, 160, 191},
-        {112, 110, 141},
-        {77, 76, 104},
-        {59, 59, 85},
-        {49, 49, 74},
-    };
 
     t = clamp01(t);
     int i = 0;
     while (i < 4 && t > stops[i + 1]) {
         ++i;
     }
-    return mix(colors[i], colors[i + 1],
-               clamp01((t - stops[i]) / (stops[i + 1] - stops[i])));
+    const float *a = model->back_colors[i];
+    const float *b = model->back_colors[i + 1];
+    struct rgb from = {a[0], a[1], a[2]};
+    struct rgb to = {b[0], b[1], b[2]};
+    return mix(from, to, clamp01((t - stops[i]) / (stops[i + 1] - stops[i])));
+}
+
+// a mark printed on the back, lighter than a dark back and darker than a light
+// one
+static struct rgb
+get_mark_color(struct rgb back, float amount) {
+    float luminance = 0.3f * back.r + 0.6f * back.g + 0.1f * back.b;
+    struct rgb toward = {255, 255, 255};
+    if (luminance > 90) {
+        toward.r = toward.g = toward.b = 0;
+    }
+    return mix(back, toward, amount);
 }
 
 // slightly diagonal, lighter towards the top left
 static struct rgb
-get_back_base_color(float u, float v) {
-    return get_back_gradient(v * 0.94f + u * 0.10f - 0.03f);
+get_back_base_color(const struct sc_phone3d_model *model, float u, float v) {
+    return get_back_gradient(model, v * 0.94f + u * 0.10f - 0.03f);
 }
 
 SDL_FColor
-sc_phone3d_skin_get_back_color(float u, float v) {
-    struct rgb c = get_back_base_color(u, v);
+sc_phone3d_skin_get_back_color(const struct sc_phone3d_model *model, float u,
+                               float v) {
+    struct rgb c = get_back_base_color(model, u, v);
     SDL_FColor color = {c.r / 255, c.g / 255, c.b / 255, 1};
     return color;
 }
@@ -162,9 +170,43 @@ noise(uint32_t x, uint32_t y) {
     return ((h ^ (h >> 16)) & 0xFFFF) / 32767.5f - 1;
 }
 
+// the "G" of the Pixel, centered on (0, 0)
+static float
+get_g_distance(float x, float y) {
+    const float radius = 5.2f;
+    float angle = atan2f(y, x);
+    // the ring is open on the upper right
+    float ring = angle > -0.75f && angle < 0 ? 100
+                                             : fabsf(hypotf(x, y) - radius);
+    float t = clamp01(x / radius);
+    float bar = hypotf(x - t * radius, y);
+    return fminf(ring, bar);
+}
+
+// the coverage of the apple mark, centered on (0, 0)
+static float
+get_apple_ink(float x, float y) {
+    float left = hypotf(x + 2.3f, y + 0.8f) - 4.2f;
+    float right = hypotf(x - 2.3f, y + 0.8f) - 4.2f;
+    float low_left = hypotf(x + 1.8f, y - 2.2f) - 3.8f;
+    float low_right = hypotf(x - 1.8f, y - 2.2f) - 3.8f;
+    float body = fminf(fminf(left, right), fminf(low_left, low_right));
+    float bite = hypotf(x - 7.4f, y + 0.2f) - 3.1f;
+    body = fmaxf(body, -bite);
+
+    // the leaf, tilted
+    float lx = (x - 1.3f) * 0.707f - (y + 7.4f) * 0.707f;
+    float ly = (x - 1.3f) * 0.707f + (y + 7.4f) * 0.707f;
+    float leaf = (hypotf(lx / 2.4f, ly / 1.15f) - 1) * 1.15f;
+
+    return 1 - smooth(-0.07f, 0.07f, fminf(body, leaf));
+}
+
 SDL_Texture *
-sc_phone3d_skin_create_back(SDL_Renderer *renderer, float width_mm,
-                            float height_mm) {
+sc_phone3d_skin_create_back(SDL_Renderer *renderer,
+                            const struct sc_phone3d_model *model) {
+    float width_mm = 2 * model->half_width;
+    float height_mm = 2 * model->half_height;
     int w = width_mm * BACK_PIXELS_PER_MM;
     int h = height_mm * BACK_PIXELS_PER_MM;
     uint8_t *pixels = malloc((size_t) w * h * 4);
@@ -183,14 +225,41 @@ sc_phone3d_skin_create_back(SDL_Renderer *renderer, float width_mm,
             float u = (px + 0.5f) / w;
             float x = u * width_mm;
 
-            struct rgb color = get_back_base_color(u, v);
+            struct rgb color = get_back_base_color(model, u, v);
 
-            if (y > logo_top - 1 && y < logo_top + LOGO_LETTER_HEIGHT + 1) {
+            if (model->style == SC_PHONE3D_STYLE_IPHONE) {
+                // the glass window below the camera plateau
+                float qx = fabsf(x - width_mm / 2) - (width_mm / 2 - 5 - 9);
+                float qy = fabsf(y - 97) - (47 - 9);
+                float d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0))
+                        + fminf(fmaxf(qx, qy), 0) - 9;
+                struct rgb white = {255, 255, 255};
+                color = mix(color, white, 0.10f * (1 - smooth(-0.1f, 0.1f, d)));
+
+                float ink = get_apple_ink(x - width_mm / 2, y - 83);
+                float luminance =
+                    0.3f * color.r + 0.6f * color.g + 0.1f * color.b;
+                struct rgb mark = get_mark_color(color, 0.22f);
+                if (luminance <= 170) {
+                    mark = mix(color, white, 0.55f);
+                }
+                color = mix(color, mark, ink);
+            } else if (model->style == SC_PHONE3D_STYLE_PIXEL) {
+                float d = get_g_distance(x - width_mm / 2, y - 79);
+                float ink = 1 - smooth(0.62f, 0.76f, d);
+                float luminance =
+                    0.3f * color.r + 0.6f * color.g + 0.1f * color.b;
+                struct rgb white = {255, 255, 255};
+                struct rgb mark = luminance <= 180
+                                ? mix(color, white, 0.55f)
+                                : get_mark_color(color, 0.22f);
+                color = mix(color, mark, 0.85f * ink);
+            } else if (y > logo_top - 1
+                    && y < logo_top + LOGO_LETTER_HEIGHT + 1) {
                 float d = get_logo_distance(x - logo_left, y - logo_top);
                 float ink = 1 - smooth(LOGO_HALF_STROKE - 0.06f,
                                        LOGO_HALF_STROKE + 0.06f, d);
-                struct rgb printed = {color.r * 0.70f, color.g * 0.70f,
-                                      color.b * 0.74f};
+                struct rgb printed = get_mark_color(color, 0.30f);
                 color = mix(color, printed, ink);
             }
 

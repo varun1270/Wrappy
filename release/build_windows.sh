@@ -15,7 +15,6 @@ case "$1" in
         # Linux, the Windows ARM64 release is built natively on Windows:
         # cross-building from Linux would require a separate LLVM-based
         # toolchain.
-        # See <https://github.com/Genymobile/scrcpy/pull/6857>
         WINXX=winarm64
         BUILD_TYPE=native
         ;;
@@ -65,9 +64,9 @@ ninja -C "$WINXX_BUILD_DIR"
 
 # Group intermediate outputs into a 'dist' directory
 mkdir -p "$WINXX_BUILD_DIR/dist"
-cp "$WINXX_BUILD_DIR"/app/scrcpy.exe "$WINXX_BUILD_DIR/dist/"
-cp app/data/scrcpy-noconsole.vbs "$WINXX_BUILD_DIR/dist/"
-cp app/data/scrcpy.png "$WINXX_BUILD_DIR/dist/"
+cp "$WINXX_BUILD_DIR"/app/wrappy.exe "$WINXX_BUILD_DIR/dist/"
+cp app/data/wrappy-noconsole.vbs "$WINXX_BUILD_DIR/dist/"
+cp app/data/wrappy.png "$WINXX_BUILD_DIR/dist/"
 cp app/data/disconnected.png "$WINXX_BUILD_DIR/dist/"
 cp app/data/open_a_terminal_here.bat "$WINXX_BUILD_DIR/dist/"
 cp LICENSE "$WINXX_BUILD_DIR/dist/LICENSE.txt"
