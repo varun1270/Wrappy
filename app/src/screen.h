@@ -18,6 +18,7 @@
 #include "input_manager.h"
 #include "mouse_capture.h"
 #include "options.h"
+#include "phone3d.h"
 #include "texture.h"
 #include "trait/key_processor.h"
 #include "trait/frame_sink.h"
@@ -75,6 +76,9 @@ struct sc_screen {
 #endif
 
     enum sc_render_fit render_fit;
+
+    bool phone_3d; // display the screen inside a 3D phone
+    struct sc_phone3d phone;
 
     struct sc_size frame_size;
     struct sc_size content_size; // rotated frame_size
@@ -142,6 +146,8 @@ struct sc_screen_params {
 
     bool window_aspect_ratio_lock;
     bool window_borderless;
+    bool phone_3d;
+    const char *phone_skin; // image wrapping the 3D phone, or NULL
 
     enum sc_render_fit render_fit;
     enum sc_orientation orientation;

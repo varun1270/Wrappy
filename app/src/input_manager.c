@@ -106,6 +106,18 @@ action_menu(struct sc_input_manager *im, enum sc_action action) {
     send_keycode(im, AKEYCODE_MENU, action, "MENU");
 }
 
+void
+sc_input_manager_press_button(struct sc_input_manager *im,
+                              enum android_keycode keycode,
+                              enum sc_action action) {
+    if (!im->controller || !im->kp || im->camera || im->disconnected
+            || im->screen->paused) {
+        return;
+    }
+
+    send_keycode(im, keycode, action, "button");
+}
+
 // turn the screen on if it was off, press BACK otherwise
 // If the screen is off, it is turned on only on ACTION_DOWN
 static void

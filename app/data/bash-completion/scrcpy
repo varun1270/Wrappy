@@ -112,6 +112,8 @@ _scrcpy() {
         --video-source=
         -w --stay-awake
         --window-borderless
+        --phone-3d
+        --phone-skin=
         --window-title=
         --window-x=
         --window-y=
@@ -172,6 +174,10 @@ _scrcpy() {
             ;;
         --pause-on-exit)
             COMPREPLY=($(compgen -W 'true false if-error' -- "$cur"))
+            return
+            ;;
+        --phone-skin)
+            COMPREPLY=($(compgen -f -- "$cur"))
             return
             ;;
         -r|--record)

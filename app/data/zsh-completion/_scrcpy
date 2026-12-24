@@ -115,6 +115,8 @@ arguments=(
     '--video-encoder=[Use a specific MediaCodec video encoder]'
     '--video-source=[Select the video source]:source:(display camera)'
     {-w,--stay-awake}'[Keep the device on while scrcpy is running, when the device is plugged in]'
+    '--phone-3d[Display the device screen inside a 3D phone]'
+    '--phone-skin=[Wrap the 3D phone in an image, like a vinyl skin]:image:_files'
     '--window-borderless[Disable window decorations \(display borderless window\)]'
     '--window-title=[Set a custom window title]'
     '--window-x=[Set the initial window horizontal position]'

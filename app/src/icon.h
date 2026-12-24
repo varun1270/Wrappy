@@ -14,4 +14,9 @@ sc_icon_load(const char *filename);
 void
 sc_icon_destroy(SDL_Surface *icon);
 
+// Load any image file (JPEG and WebP included) as an RGBA surface, to be
+// destroyed by SDL_DestroySurface()
+SDL_Surface *
+sc_icon_load_image(const char *path);
+
 #endif

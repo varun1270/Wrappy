@@ -818,6 +818,8 @@ aoa_complete:
             .background_color = options->background_color,
             .window_aspect_ratio_lock = options->window_aspect_ratio_lock,
             .window_borderless = options->window_borderless,
+            .phone_3d = options->phone_3d,
+            .phone_skin = options->phone_skin,
             .render_fit = options->render_fit,
             .orientation = options->display_orientation,
             .mipmaps = options->mipmaps,

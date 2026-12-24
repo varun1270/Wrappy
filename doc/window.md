@@ -64,6 +64,37 @@ To disable window decorations:
 scrcpy --window-borderless
 ```
 
+## 3D phone
+
+To display the device screen inside a 3D Samsung Galaxy S26 Ultra, in a
+transparent borderless window:
+
+```bash
+scrcpy --phone-3d
+```
+
+| Action                        | How                                        |
+|-------------------------------|--------------------------------------------|
+| Rotate the phone              | Drag it, or scroll with the pointer off the screen |
+| Face the screen again         | Double-click the phone, off the screen     |
+| Power and volume              | Click its side buttons                     |
+| Move the window               | <kbd>MOD</kbd> + drag                      |
+| Resize the window             | <kbd>MOD</kbd> + scroll                    |
+
+<kbd>MOD</kbd> is the [shortcut modifier](shortcuts.md). Clicking the screen
+controls the device, even when the phone is tilted.
+
+The back and the sides of the phone can be wrapped in an image (PNG, JPEG or
+WebP), like a vinyl skin, with cutouts around the cameras, buttons and ports:
+
+```bash
+scrcpy --phone-3d --phone-skin=artwork.jpg
+```
+
+The image keeps its proportions: what does not fit the shape of the phone is
+cropped, equally on both sides.
+
+
 ## Always on top
 
 To keep the window always on top:

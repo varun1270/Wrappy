@@ -7,6 +7,7 @@
 #include "events.h"
 #include "icon.h"
 #include "options.h"
+#include "shortcut_mod.h"
 #include "util/log.h"
 #include "util/sdl.h"
 
@@ -14,9 +15,17 @@
 
 #define DOWNCAST(SINK) container_of(SINK, struct sc_screen, frame_sink)
 
+// the size the window must fit: the content itself, or the 3D phone around it
+static inline struct sc_size
+get_layout_size(struct sc_screen *screen, struct sc_size content_size) {
+    return screen->phone_3d ? sc_phone3d_get_footprint(content_size)
+                            : content_size;
+}
+
 static void
 set_aspect_ratio(struct sc_screen *screen, struct sc_size content_size) {
     assert(content_size.width && content_size.height);
+    content_size = get_layout_size(screen, content_size);
 
     if (screen->window_aspect_ratio_lock) {
         float ar = (float) content_size.width / content_size.height;
@@ -147,7 +156,8 @@ sc_screen_get_optimal_size(struct sc_screen *screen,
 // req_width and req_height, if not 0, are the sizes requested by the user
 static inline struct sc_size
 sc_screen_get_initial_optimal_size(struct sc_screen *screen) {
-    struct sc_size content_size = screen->content_size;
+    struct sc_size content_size =
+        get_layout_size(screen, screen->content_size);
     uint16_t req_width = screen->req.width;
     uint16_t req_height = screen->req.height;
 
@@ -271,6 +281,9 @@ compute_content_rect(struct sc_size window_size, struct sc_size content_size,
 static void
 sc_screen_update_content_rect(struct sc_screen *screen) {
     struct sc_size window_size = sc_screen_get_window_size(screen);
+    if (screen->phone_3d) {
+        sc_phone3d_layout(&screen->phone, window_size, screen->content_size);
+    }
     compute_content_rect(window_size, screen->content_size,
                          screen->is_icon_active, screen->render_fit,
                          &screen->rect);
@@ -290,12 +303,28 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
 
     SDL_Renderer *renderer = screen->renderer;
     struct sc_screen_bg_color bg = screen->bg;
+    if (screen->phone_3d) {
+        // fully transparent around the phone
+        bg.r = bg.g = bg.b = 0;
+    }
     SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, 0);
     sc_sdl_render_clear(renderer);
 
     SDL_Texture *texture = screen->is_icon_active
                          ? screen->icon_tex
                          : sc_texture_get(&screen->tex);
+
+    if (screen->phone_3d) {
+        struct sc_size frame_size;
+        if (texture && !screen->is_icon_active) {
+            frame_size = sc_texture_get_frame_size(&screen->tex);
+        }
+        sc_phone3d_render(&screen->phone, renderer, texture,
+                          screen->is_icon_active ? NULL : &frame_size,
+                          screen->orientation);
+        goto end;
+    }
+
     if (!texture) {
         goto end;
     }
@@ -545,6 +574,16 @@ sc_screen_init(struct sc_screen *screen,
     screen->window_aspect_ratio_lock = params->window_aspect_ratio_lock;
     screen->render_fit = params->render_fit;
     screen->flex_display = params->flex_display;
+    screen->phone_3d = params->phone_3d && params->video;
+    sc_phone3d_init(&screen->phone);
+    if (screen->phone_3d && params->phone_skin) {
+        SDL_Surface *skin = sc_icon_load_image(params->phone_skin);
+        if (skin) {
+            sc_phone3d_set_skin(&screen->phone, skin);
+        } else {
+            LOGW("Could not load the phone skin: %s", params->phone_skin);
+        }
+    }
 
     screen->bg.r = (params->background_color >> 16) & 0xFF;
     screen->bg.g = (params->background_color >> 8) & 0xFF;
@@ -592,6 +631,9 @@ sc_screen_init(struct sc_screen *screen,
     }
     if (params->window_borderless) {
         window_flags |= SDL_WINDOW_BORDERLESS;
+    }
+    if (screen->phone_3d) {
+        window_flags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_TRANSPARENT;
     }
     if (params->video) {
         // The window will be shown on first frame
@@ -871,6 +913,7 @@ sc_screen_destroy(struct sc_screen *screen) {
         sc_disconnect_destroy(&screen->disconnect);
     }
     sc_texture_destroy(&screen->tex);
+    sc_phone3d_destroy(&screen->phone);
     av_frame_free(&screen->frame);
     if (screen->resume_frame) {
         av_frame_free(&screen->resume_frame);
@@ -910,7 +953,10 @@ resize_for_content(struct sc_screen *screen, struct sc_size old_content_size,
                    struct sc_size new_content_size) {
     assert(screen->video);
 
-    struct sc_size target_size = new_content_size;
+    old_content_size = get_layout_size(screen, old_content_size);
+    struct sc_size layout_size = get_layout_size(screen, new_content_size);
+
+    struct sc_size target_size = layout_size;
     if (!screen->flex_display) {
         struct sc_size window_size = sc_screen_get_window_size(screen);
         // Scale proportionally
@@ -920,7 +966,7 @@ resize_for_content(struct sc_screen *screen, struct sc_size old_content_size,
                            / old_content_size.height;
     }
     target_size = sc_screen_get_optimal_size(screen, target_size,
-                                             new_content_size, true);
+                                             layout_size, true);
     assert(is_windowed(screen));
     set_aspect_ratio(screen, new_content_size);
     sc_screen_set_window_size(screen, target_size);
@@ -1159,7 +1205,9 @@ sc_screen_resize_to_fit(struct sc_screen *screen) {
     assert(screen->render_fit == SC_RENDER_FIT_LETTERBOX);
 
     struct sc_size optimal_size =
-        sc_screen_get_optimal_size(screen, window_size, screen->content_size,
+        sc_screen_get_optimal_size(screen, window_size,
+                                   get_layout_size(screen,
+                                                   screen->content_size),
                                    false);
 
     // Center the window related to the device screen
@@ -1193,9 +1241,189 @@ sc_screen_resize_to_pixel_perfect(struct sc_screen *screen) {
 
     struct sc_size content_size = screen->content_size;
     set_aspect_ratio(screen, content_size);
-    sc_screen_set_window_size(screen, content_size);
+    sc_screen_set_window_size(screen, get_layout_size(screen, content_size));
     LOGD("Resized to pixel-perfect: %ux%u", content_size.width,
                                             content_size.height);
+}
+
+static enum sc_phone3d_part
+sc_screen_get_phone3d_part(struct sc_screen *screen, float x, float y) {
+    float scale = sc_sdl_get_window_pixel_density(screen->window);
+    return sc_phone3d_hit(&screen->phone, x * scale, y * scale);
+}
+
+static bool
+sc_screen_is_shortcut_mod_pressed(struct sc_screen *screen) {
+    return sc_shortcut_mods_is_shortcut_mod(screen->im.sdl_shortcut_mods,
+                                            SDL_GetModState());
+}
+
+static void
+sc_screen_press_phone3d_button(struct sc_screen *screen,
+                               enum sc_phone3d_part part,
+                               enum sc_action action) {
+    enum android_keycode keycode;
+    switch (part) {
+        case SC_PHONE3D_VOLUME_UP:
+            keycode = AKEYCODE_VOLUME_UP;
+            break;
+        case SC_PHONE3D_VOLUME_DOWN:
+            keycode = AKEYCODE_VOLUME_DOWN;
+            break;
+        default:
+            assert(part == SC_PHONE3D_POWER);
+            keycode = AKEYCODE_POWER;
+            break;
+    }
+    sc_input_manager_press_button(&screen->im, keycode, action);
+}
+
+// resize the window around its center
+static void
+sc_screen_scale_window(struct sc_screen *screen, float factor) {
+    if (!is_windowed(screen)) {
+        return;
+    }
+
+    struct sc_size old_size = sc_sdl_get_window_size(screen->window);
+    struct sc_size size = {
+        .width = MIN(MAX(old_size.width * factor, 160), 4096),
+        .height = MIN(MAX(old_size.height * factor, 160), 4096),
+    };
+    struct sc_point pos = sc_sdl_get_window_position(screen->window);
+    pos.x += (old_size.width - size.width) / 2;
+    pos.y += (old_size.height - size.height) / 2;
+    sc_sdl_set_window_size(screen->window, size);
+    sc_sdl_set_window_position(screen->window, pos);
+}
+
+// Handle the pointer events which act on the 3D phone rather than on the device
+// screen. Return true if the event is consumed.
+static bool
+sc_screen_handle_phone3d_event(struct sc_screen *screen,
+                               const SDL_Event *event) {
+    struct sc_phone3d *phone = &screen->phone;
+
+    switch (event->type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+            if (event->button.which == SDL_TOUCH_MOUSEID
+                    || phone->drag == SC_PHONE3D_DRAG_SCREEN) {
+                return false;
+            }
+
+            enum sc_phone3d_part part =
+                sc_screen_get_phone3d_part(screen, event->button.x,
+                                           event->button.y);
+            if (event->button.button != SDL_BUTTON_LEFT) {
+                // the other buttons act as shortcuts, wherever they are
+                return false;
+            }
+
+            if (sc_screen_is_shortcut_mod_pressed(screen)) {
+                phone->drag = SC_PHONE3D_DRAG_MOVE;
+                phone->move_x = event->button.x;
+                phone->move_y = event->button.y;
+                return true;
+            }
+
+            if (part == SC_PHONE3D_SCREEN) {
+                phone->drag = SC_PHONE3D_DRAG_SCREEN;
+                return false;
+            }
+
+            if (part == SC_PHONE3D_BODY || part == SC_PHONE3D_OUTSIDE) {
+                if (event->button.clicks == 2) {
+                    sc_phone3d_reset_view(phone);
+                    sc_screen_render(screen, false);
+                } else {
+                    phone->drag = SC_PHONE3D_DRAG_ROTATE;
+                }
+                return true;
+            }
+
+            phone->drag = SC_PHONE3D_DRAG_BUTTON;
+            phone->pressed = part;
+            sc_screen_press_phone3d_button(screen, part, SC_ACTION_DOWN);
+            sc_screen_render(screen, false);
+            return true;
+        }
+        case SDL_EVENT_MOUSE_MOTION:
+            switch (phone->drag) {
+                case SC_PHONE3D_DRAG_ROTATE:
+                    sc_phone3d_rotate(phone, event->motion.xrel,
+                                             event->motion.yrel);
+                    // if the pointer has already moved further, draw only the
+                    // latest position, to not lag behind it
+                    if (!SDL_HasEvent(SDL_EVENT_MOUSE_MOTION)) {
+                        sc_screen_render(screen, false);
+                    }
+                    return true;
+                case SC_PHONE3D_DRAG_MOVE: {
+                    // keep the same point of the window under the cursor
+                    float x;
+                    float y;
+                    SDL_GetGlobalMouseState(&x, &y);
+                    struct sc_point pos = {
+                        .x = x - phone->move_x,
+                        .y = y - phone->move_y,
+                    };
+                    sc_sdl_set_window_position(screen->window, pos);
+                    return true;
+                }
+                case SC_PHONE3D_DRAG_BUTTON:
+                    return true;
+                case SC_PHONE3D_DRAG_SCREEN:
+                    return false;
+                default:
+                    // do not hover the device from outside its screen
+                    return sc_screen_get_phone3d_part(screen, event->motion.x,
+                                                      event->motion.y)
+                            != SC_PHONE3D_SCREEN;
+            }
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            if (event->button.button != SDL_BUTTON_LEFT) {
+                return false;
+            }
+
+            enum sc_phone3d_drag drag = phone->drag;
+            phone->drag = SC_PHONE3D_DRAG_NONE;
+            if (drag == SC_PHONE3D_DRAG_ROTATE) {
+                sc_phone3d_snap(phone);
+                sc_screen_render(screen, false);
+            } else if (drag == SC_PHONE3D_DRAG_BUTTON) {
+                sc_screen_press_phone3d_button(screen, phone->pressed,
+                                               SC_ACTION_UP);
+                phone->pressed = SC_PHONE3D_OUTSIDE;
+                sc_screen_render(screen, false);
+            } else if (drag != SC_PHONE3D_DRAG_MOVE) {
+                return false;
+            }
+            return true;
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            if (sc_screen_is_shortcut_mod_pressed(screen)) {
+                sc_screen_scale_window(screen,
+                                       SDL_powf(1.05f, event->wheel.y));
+                return true;
+            }
+
+            if (phone->drag == SC_PHONE3D_DRAG_SCREEN
+                    || sc_screen_get_phone3d_part(screen, event->wheel.mouse_x,
+                                                  event->wheel.mouse_y)
+                        == SC_PHONE3D_SCREEN) {
+                return false;
+            }
+
+            sc_phone3d_rotate(phone, -20 * event->wheel.x,
+                                     20 * event->wheel.y);
+            if (!SDL_HasEvent(SDL_EVENT_MOUSE_WHEEL)) {
+                sc_screen_render(screen, false);
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
 }
 
 static void
@@ -1309,6 +1537,13 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
         return true;
     }
 
+    if (screen->phone_3d && screen->window_shown
+            && !sc_screen_is_relative_mode(screen)
+            && sc_screen_handle_phone3d_event(screen, event)) {
+        // The event acted on the 3D phone
+        return true;
+    }
+
     sc_input_manager_handle_event(&screen->im, event);
     return true;
 }
@@ -1338,8 +1573,10 @@ sc_screen_handle_disconnection(struct sc_screen *screen) {
                 bool ok = sc_screen_set_texture_from_surface(screen,
                                                              icon_disconnected);
                 if (ok) {
-                    screen->content_size.width = icon_disconnected->w;
-                    screen->content_size.height = icon_disconnected->h;
+                    if (!screen->phone_3d) {
+                        screen->content_size.width = icon_disconnected->w;
+                        screen->content_size.height = icon_disconnected->h;
+                    }
                     sc_screen_render(screen, true);
                 } else {
                     // not fatal
@@ -1369,6 +1606,10 @@ sc_screen_content_contains(struct sc_screen *screen, float x, float y) {
     x *= scale;
     y *= scale;
 
+    if (screen->phone_3d) {
+        return sc_phone3d_hit(&screen->phone, x, y) == SC_PHONE3D_SCREEN;
+    }
+
     SDL_FRect *r = &screen->rect;
     return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
 }
@@ -1387,11 +1628,21 @@ sc_screen_convert_window_to_frame_coords(struct sc_screen *screen,
     int32_t w = screen->content_size.width;
     int32_t h = screen->content_size.height;
 
-    // screen->rect must be initialized to avoid a division by zero
-    assert(screen->rect.w && screen->rect.h);
+    int32_t x;
+    int32_t y;
+    if (screen->phone_3d) {
+        float u;
+        float v;
+        sc_phone3d_unproject(&screen->phone, wx, wy, &u, &v);
+        x = u * w;
+        y = v * h;
+    } else {
+        // screen->rect must be initialized to avoid a division by zero
+        assert(screen->rect.w && screen->rect.h);
 
-    int32_t x = (wx - screen->rect.x) * w / screen->rect.w;
-    int32_t y = (wy - screen->rect.y) * h / screen->rect.h;
+        x = (wx - screen->rect.x) * w / screen->rect.w;
+        y = (wy - screen->rect.y) * h / screen->rect.h;
+    }
 
     struct sc_point result;
     switch (orientation) {

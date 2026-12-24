@@ -8,8 +8,10 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
 
+#include "android/keycodes.h"
 #include "controller.h"
 #include "file_pusher.h"
+#include "input_events.h"
 #include "options.h"
 #include "trait/gamepad_processor.h"
 #include "trait/key_processor.h"
@@ -72,5 +74,11 @@ sc_input_manager_init(struct sc_input_manager *im,
 void
 sc_input_manager_handle_event(struct sc_input_manager *im,
                               const SDL_Event *event);
+
+// press or release a physical button of the device
+void
+sc_input_manager_press_button(struct sc_input_manager *im,
+                              enum android_keycode keycode,
+                              enum sc_action action);
 
 #endif

@@ -29,6 +29,8 @@ src = [
     'src/opengl.c',
     'src/options.c',
     'src/packet_merger.c',
+    'src/phone3d.c',
+    'src/phone3d_skin.c',
     'src/receiver.c',
     'src/recorder.c',
     'src/scrcpy.c',
@@ -148,6 +150,7 @@ dependencies = [
     dependency('libavutil', version: '>= 58.2', static: static),
     dependency('libswresample', static: static),
     dependency('sdl3', version: '>= 3.2.0', static: static),
+    cc.find_library('m', required: false),
 ]
 
 if v4l2_support
@@ -313,6 +316,12 @@ if get_option('buildtype') == 'debug'
         ['test_orientation', [
             'tests/test_orientation.c',
             'src/options.c',
+        ]],
+        ['test_phone3d', [
+            'tests/test_phone3d.c',
+            'src/phone3d.c',
+            'src/phone3d_skin.c',
+            'src/util/log.c',
         ]],
         ['test_strbuf', [
             'tests/test_strbuf.c',

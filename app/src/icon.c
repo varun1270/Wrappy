@@ -268,6 +268,85 @@ error:
     return NULL;
 }
 
+// convert a planar YUV(A) frame, as decoded from JPEG or WebP images
+static SDL_Surface *
+convert_yuv(const AVFrame *frame, const AVPixFmtDescriptor *desc) {
+    SDL_Surface *surface = SDL_CreateSurface(frame->width, frame->height,
+                                             SDL_PIXELFORMAT_RGBA32);
+    if (!surface) {
+        LOGE("Could not create image surface: %s", SDL_GetError());
+        return NULL;
+    }
+
+    // JPEG uses the full range, WebP the limited one
+    bool full = frame->color_range == AVCOL_RANGE_JPEG
+             || frame->format == AV_PIX_FMT_YUVJ420P
+             || frame->format == AV_PIX_FMT_YUVJ422P
+             || frame->format == AV_PIX_FMT_YUVJ444P;
+    float y_offset = full ? 0 : 16;
+    float y_scale = full ? 1 : 255.f / 219;
+    float c_scale = full ? 1 : 255.f / 224;
+
+    for (int y = 0; y < frame->height; ++y) {
+        const uint8_t *luma = frame->data[0] + y * frame->linesize[0];
+        int cy = y >> desc->log2_chroma_h;
+        const uint8_t *cb = frame->data[1] + cy * frame->linesize[1];
+        const uint8_t *cr = frame->data[2] + cy * frame->linesize[2];
+        const uint8_t *alpha = desc->flags & AV_PIX_FMT_FLAG_ALPHA
+                             ? frame->data[3] + y * frame->linesize[3] : NULL;
+        uint8_t *out = (uint8_t *) surface->pixels + y * surface->pitch;
+
+        for (int x = 0; x < frame->width; ++x) {
+            int cx = x >> desc->log2_chroma_w;
+            float l = (luma[x] - y_offset) * y_scale;
+            float u = (cb[cx] - 128) * c_scale;
+            float v = (cr[cx] - 128) * c_scale;
+            float rgb[3] = {
+                l + 1.402f * v,
+                l - 0.344f * u - 0.714f * v,
+                l + 1.772f * u,
+            };
+            for (int i = 0; i < 3; ++i) {
+                float c = rgb[i] < 0 ? 0 : rgb[i] > 255 ? 255 : rgb[i];
+                out[4 * x + i] = c + 0.5f;
+            }
+            out[4 * x + 3] = alpha ? alpha[x] : 255;
+        }
+    }
+
+    return surface;
+}
+
+SDL_Surface *
+sc_icon_load_image(const char *path) {
+    AVFrame *frame = decode_image(path);
+    if (!frame) {
+        return NULL;
+    }
+
+    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(frame->format);
+    bool planar_yuv = desc && desc->flags & AV_PIX_FMT_FLAG_PLANAR
+                   && !(desc->flags & AV_PIX_FMT_FLAG_RGB)
+                   && desc->nb_components >= 3 && desc->comp[0].depth == 8;
+    if (planar_yuv) {
+        SDL_Surface *surface = convert_yuv(frame, desc);
+        av_frame_free(&frame);
+        return surface;
+    }
+    av_frame_free(&frame);
+
+    SDL_Surface *icon = sc_icon_load_from_full_path(path);
+    if (!icon) {
+        return NULL;
+    }
+    SDL_Surface *surface = SDL_ConvertSurface(icon, SDL_PIXELFORMAT_RGBA32);
+    if (!surface) {
+        LOGE("Could not convert image: %s", SDL_GetError());
+    }
+    sc_icon_destroy(icon);
+    return surface;
+}
+
 SDL_Surface *
 sc_icon_load(const char *filename) {
     char *icon_path = get_icon_path(filename);

@@ -114,6 +114,8 @@ enum {
     OPT_HWDEC,
     OPT_VD_NAME,
     OPT_VD_DESKTOP_MODE,
+    OPT_PHONE_3D,
+    OPT_PHONE_SKIN,
 };
 
 struct sc_option {
@@ -765,6 +767,25 @@ static const struct sc_option options[] = {
                 "Default is \"false\".\n"
                 "Passing the option without argument is equivalent to passing "
                 "\"true\".",
+    },
+    {
+        .longopt_id = OPT_PHONE_3D,
+        .longopt = "phone-3d",
+        .text = "Display the device screen inside a 3D Samsung Galaxy S26 "
+                "Ultra, in a transparent borderless window.\n"
+                "Drag the phone to rotate it (or scroll over it), double-click "
+                "it to face the screen again.\n"
+                "Its side buttons can be clicked.\n"
+                "Hold the shortcut modifier to move the window by dragging, or "
+                "to resize it by scrolling.",
+    },
+    {
+        .longopt_id = OPT_PHONE_SKIN,
+        .longopt = "phone-skin",
+        .argdesc = "file",
+        .text = "Wrap the back and the sides of the 3D phone in an image, like "
+                "a vinyl skin.\n"
+                "Requires --phone-3d.",
     },
     {
         .longopt_id = OPT_POWER_OFF_ON_CLOSE,
@@ -2726,6 +2747,12 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
             case OPT_WINDOW_BORDERLESS:
                 opts->window_borderless = true;
                 break;
+            case OPT_PHONE_3D:
+                opts->phone_3d = true;
+                break;
+            case OPT_PHONE_SKIN:
+                opts->phone_skin = optarg;
+                break;
             case OPT_PUSH_TARGET:
                 opts->push_target = optarg;
                 break;
@@ -3253,6 +3280,29 @@ validate_args(struct scrcpy_cli_args *args) {
         if (opts->vd_desktop_mode && !opts->vd_system_decorations) {
             LOGE("--vd-desktop-mode is incompatible with "
                  "--no-vd-system-decorations");
+            return false;
+        }
+    }
+
+    if (opts->phone_skin && !opts->phone_3d) {
+        LOGE("--phone-skin requires --phone-3d");
+        return false;
+    }
+
+    if (opts->phone_3d) {
+        if (!opts->video_playback) {
+            LOGE("--phone-3d requires video playback");
+            return false;
+        }
+
+        if (opts->flex_display) {
+            LOGE("--phone-3d is incompatible with -x/--flex-display");
+            return false;
+        }
+
+        if (opts->render_fit != SC_RENDER_FIT_AUTO
+                && opts->render_fit != SC_RENDER_FIT_LETTERBOX) {
+            LOGE("--phone-3d is incompatible with --render-fit");
             return false;
         }
     }

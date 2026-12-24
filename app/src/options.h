@@ -334,6 +334,8 @@ struct scrcpy_options {
     enum sc_key_inject_mode key_inject_mode;
     bool window_aspect_ratio_lock;
     bool window_borderless;
+    bool phone_3d;
+    const char *phone_skin;
     bool mipmaps;
     bool stay_awake;
     bool force_adb_forward;
