@@ -1,0 +1,322 @@
+#include "live_recorder.h"
+
+#include <assert.h>
+
+#include "util/log.h"
+
+/** Downcast packet sinks to live recorder */
+#define DOWNCAST_VIDEO(SINK) \
+    container_of(SINK, struct sc_live_recorder, video_packet_sink)
+#define DOWNCAST_AUDIO(SINK) \
+    container_of(SINK, struct sc_live_recorder, audio_packet_sink)
+
+static bool
+sc_live_recorder_stream_open(struct sc_live_recorder *lr,
+                             struct sc_live_recorder_stream *stream,
+                             const AVCodecParameters *params) {
+    AVCodecParameters *copy = avcodec_parameters_alloc();
+    if (!copy) {
+        LOG_OOM();
+        return false;
+    }
+    if (avcodec_parameters_copy(copy, params) < 0) {
+        avcodec_parameters_free(&copy);
+        return false;
+    }
+
+    sc_mutex_lock(&lr->mutex);
+    assert(!stream->params);
+    stream->params = copy;
+    sc_mutex_unlock(&lr->mutex);
+    return true;
+}
+
+static void
+sc_live_recorder_stream_close(struct sc_live_recorder *lr,
+                              struct sc_live_recorder_stream *stream) {
+    sc_mutex_lock(&lr->mutex);
+    avcodec_parameters_free(&stream->params);
+    av_packet_free(&stream->config);
+    if (lr->forwarding) {
+        // end of stream
+        lr->forwarding = false;
+        sc_recorder_stop(&lr->recorder);
+    }
+    sc_mutex_unlock(&lr->mutex);
+}
+
+// remember the config packets, which are only sent at the beginning
+static void
+sc_live_recorder_stream_track_config(struct sc_live_recorder_stream *stream,
+                                     const AVPacket *packet) {
+    if (packet->pts != AV_NOPTS_VALUE) {
+        return;
+    }
+
+    AVPacket *config = av_packet_clone(packet);
+    if (!config) {
+        LOG_OOM();
+        return;
+    }
+    av_packet_free(&stream->config);
+    stream->config = config;
+}
+
+// must be called with the mutex locked
+static void
+sc_live_recorder_forward(struct sc_live_recorder *lr,
+                         struct sc_packet_sink *sink, const AVPacket *packet) {
+    enum sc_sink_result result = sink->ops->push(sink, packet);
+    if (result != SC_SINK_OK) {
+        // A failure to record must not stop mirroring. If the recorder is not
+        // already stopped, stop it.
+        lr->forwarding = false;
+        sc_recorder_stop(&lr->recorder);
+    }
+}
+
+static bool
+sc_live_recorder_video_packet_sink_open(struct sc_packet_sink *sink,
+                                      const AVCodecParameters *params,
+                                      const struct sc_stream_session *session) {
+    (void) session;
+    struct sc_live_recorder *lr = DOWNCAST_VIDEO(sink);
+    return sc_live_recorder_stream_open(lr, &lr->video, params);
+}
+
+static void
+sc_live_recorder_video_packet_sink_close(struct sc_packet_sink *sink) {
+    struct sc_live_recorder *lr = DOWNCAST_VIDEO(sink);
+    sc_live_recorder_stream_close(lr, &lr->video);
+}
+
+static enum sc_sink_result
+sc_live_recorder_video_packet_sink_push(struct sc_packet_sink *sink,
+                                        const AVPacket *packet) {
+    struct sc_live_recorder *lr = DOWNCAST_VIDEO(sink);
+
+    sc_mutex_lock(&lr->mutex);
+    sc_live_recorder_stream_track_config(&lr->video, packet);
+
+    bool config = packet->pts == AV_NOPTS_VALUE;
+    if (lr->forwarding && !config) {
+        struct sc_packet_sink *out = &lr->recorder.video_packet_sink;
+        if (!lr->key_frame_received && packet->flags & AV_PKT_FLAG_KEY) {
+            lr->key_frame_received = true;
+            // the recorder expects the config packet first
+            if (lr->video.config) {
+                sc_live_recorder_forward(lr, out, lr->video.config);
+            }
+        }
+        if (lr->forwarding && lr->key_frame_received) {
+            sc_live_recorder_forward(lr, out, packet);
+        }
+    }
+    sc_mutex_unlock(&lr->mutex);
+
+    return SC_SINK_OK;
+}
+
+static enum sc_sink_result
+sc_live_recorder_video_packet_sink_push_session(struct sc_packet_sink *sink,
+                                      const struct sc_stream_session *session) {
+    struct sc_live_recorder *lr = DOWNCAST_VIDEO(sink);
+
+    sc_mutex_lock(&lr->mutex);
+    AVCodecParameters *params = lr->video.params;
+    int width = session->video.width;
+    int height = session->video.height;
+    if (lr->forwarding
+            && (params->width != width || params->height != height)) {
+        // many players do not support a file with several sizes
+        lr->forwarding = false;
+        sc_recorder_stop(&lr->recorder);
+    }
+    // the next recording will start with this size
+    params->width = width;
+    params->height = height;
+    sc_mutex_unlock(&lr->mutex);
+
+    return SC_SINK_OK;
+}
+
+static bool
+sc_live_recorder_audio_packet_sink_open(struct sc_packet_sink *sink,
+                                      const AVCodecParameters *params,
+                                      const struct sc_stream_session *session) {
+    (void) session;
+    struct sc_live_recorder *lr = DOWNCAST_AUDIO(sink);
+    return sc_live_recorder_stream_open(lr, &lr->audio, params);
+}
+
+static void
+sc_live_recorder_audio_packet_sink_close(struct sc_packet_sink *sink) {
+    struct sc_live_recorder *lr = DOWNCAST_AUDIO(sink);
+    sc_live_recorder_stream_close(lr, &lr->audio);
+}
+
+static enum sc_sink_result
+sc_live_recorder_audio_packet_sink_push(struct sc_packet_sink *sink,
+                                        const AVPacket *packet) {
+    struct sc_live_recorder *lr = DOWNCAST_AUDIO(sink);
+
+    sc_mutex_lock(&lr->mutex);
+    sc_live_recorder_stream_track_config(&lr->audio, packet);
+
+    // the sound starts with the image
+    bool config = packet->pts == AV_NOPTS_VALUE;
+    if (lr->forwarding && lr->with_audio && lr->key_frame_received && !config) {
+        sc_live_recorder_forward(lr, &lr->recorder.audio_packet_sink, packet);
+    }
+    sc_mutex_unlock(&lr->mutex);
+
+    return SC_SINK_OK;
+}
+
+static void
+sc_live_recorder_on_recorder_ended(struct sc_recorder *recorder, bool success,
+                                   void *userdata) {
+    (void) recorder;
+    struct sc_live_recorder *lr = userdata;
+    lr->cbs->on_ended(lr, success, lr->cbs_userdata);
+}
+
+bool
+sc_live_recorder_init(struct sc_live_recorder *lr,
+                      const struct sc_live_recorder_callbacks *cbs,
+                      void *cbs_userdata) {
+    bool ok = sc_mutex_init(&lr->mutex);
+    if (!ok) {
+        return false;
+    }
+
+    lr->video.params = NULL;
+    lr->video.config = NULL;
+    lr->audio.params = NULL;
+    lr->audio.config = NULL;
+    lr->forwarding = false;
+    lr->with_audio = false;
+    lr->key_frame_received = false;
+    lr->active = false;
+
+    assert(cbs && cbs->on_ended);
+    lr->cbs = cbs;
+    lr->cbs_userdata = cbs_userdata;
+
+    static const struct sc_packet_sink_ops video_ops = {
+        .open = sc_live_recorder_video_packet_sink_open,
+        .close = sc_live_recorder_video_packet_sink_close,
+        .push = sc_live_recorder_video_packet_sink_push,
+        .push_session = sc_live_recorder_video_packet_sink_push_session,
+    };
+    lr->video_packet_sink.ops = &video_ops;
+
+    static const struct sc_packet_sink_ops audio_ops = {
+        .open = sc_live_recorder_audio_packet_sink_open,
+        .close = sc_live_recorder_audio_packet_sink_close,
+        .push = sc_live_recorder_audio_packet_sink_push,
+    };
+    lr->audio_packet_sink.ops = &audio_ops;
+
+    return true;
+}
+
+void
+sc_live_recorder_destroy(struct sc_live_recorder *lr) {
+    sc_live_recorder_stop(lr);
+    sc_live_recorder_finish(lr);
+    assert(!lr->video.params);
+    assert(!lr->audio.params);
+    sc_mutex_destroy(&lr->mutex);
+}
+
+// declare the streams, must be called with the mutex locked
+static bool
+sc_live_recorder_open_streams(struct sc_live_recorder *lr) {
+    struct sc_packet_sink *video = &lr->recorder.video_packet_sink;
+    if (!video->ops->open(video, lr->video.params, NULL)) {
+        return false;
+    }
+
+    if (lr->with_audio) {
+        struct sc_packet_sink *audio = &lr->recorder.audio_packet_sink;
+        if (!audio->ops->open(audio, lr->audio.params, NULL)) {
+            return false;
+        }
+        if (lr->audio.config
+                && audio->ops->push(audio, lr->audio.config) != SC_SINK_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool
+sc_live_recorder_start(struct sc_live_recorder *lr, const char *filename,
+                       enum sc_record_format format, bool audio) {
+    assert(!lr->active);
+
+    sc_mutex_lock(&lr->mutex);
+    if (!lr->video.params) {
+        LOGW("Could not record: no video stream");
+        goto error_unlock;
+    }
+
+    static const struct sc_recorder_callbacks cbs = {
+        .on_ended = sc_live_recorder_on_recorder_ended,
+    };
+    // the device may have no audio to send
+    lr->with_audio = audio && lr->audio.params;
+    if (!sc_recorder_init(&lr->recorder, filename, format, true,
+                          lr->with_audio, SC_ORIENTATION_0, &cbs, lr)) {
+        goto error_unlock;
+    }
+
+    if (!sc_recorder_start(&lr->recorder)) {
+        sc_recorder_destroy(&lr->recorder);
+        goto error_unlock;
+    }
+
+    lr->active = true;
+    lr->key_frame_received = false;
+    lr->forwarding = sc_live_recorder_open_streams(lr);
+    if (!lr->forwarding) {
+        // on_ended() will be called with an error
+        sc_recorder_stop(&lr->recorder);
+    }
+    sc_mutex_unlock(&lr->mutex);
+    return true;
+
+error_unlock:
+    sc_mutex_unlock(&lr->mutex);
+    return false;
+}
+
+void
+sc_live_recorder_stop(struct sc_live_recorder *lr) {
+    if (!lr->active) {
+        return;
+    }
+
+    sc_mutex_lock(&lr->mutex);
+    lr->forwarding = false;
+    sc_mutex_unlock(&lr->mutex);
+    sc_recorder_stop(&lr->recorder);
+}
+
+void
+sc_live_recorder_finish(struct sc_live_recorder *lr) {
+    if (!lr->active) {
+        return;
+    }
+
+    sc_recorder_join(&lr->recorder);
+
+    // The recorder has ended by itself on error: it must not be used anymore
+    sc_mutex_lock(&lr->mutex);
+    lr->forwarding = false;
+    sc_mutex_unlock(&lr->mutex);
+
+    sc_recorder_destroy(&lr->recorder);
+    lr->active = false;
+}

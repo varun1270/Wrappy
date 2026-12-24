@@ -24,12 +24,14 @@ src = [
     'src/icon.c',
     'src/input_manager.c',
     'src/keyboard_sdk.c',
+    'src/live_recorder.c',
     'src/mouse_capture.c',
     'src/mouse_sdk.c',
     'src/opengl.c',
     'src/options.c',
     'src/packet_merger.c',
     'src/phone3d.c',
+    'src/phone3d_capture.c',
     'src/phone3d_menu.c',
     'src/phone3d_model.c',
     'src/phone3d_settings.c',
@@ -153,7 +155,7 @@ dependencies = [
     dependency('libavcodec', version: '>= 60.3', static: static),
     dependency('libavutil', version: '>= 58.2', static: static),
     dependency('libswresample', static: static),
-    dependency('sdl3', version: '>= 3.2.0', static: static),
+    dependency('sdl3', version: '>= 3.4.0', static: static),
     cc.find_library('m', required: false),
 ]
 
@@ -318,6 +320,18 @@ if get_option('buildtype') == 'debug'
             'tests/test_device_msg_deserialize.c',
             'src/device_msg.c',
         ]],
+        ['test_live_recorder', [
+            'tests/test_live_recorder.c',
+            'src/live_recorder.c',
+            'src/options.c',
+            'src/recorder.c',
+            'src/util/log.c',
+            'src/util/memory.c',
+            'src/util/str.c',
+            'src/util/strbuf.c',
+            'src/util/thread.c',
+            'src/util/tick.c',
+        ]],
         ['test_orientation', [
             'tests/test_orientation.c',
             'src/options.c',
@@ -327,6 +341,14 @@ if get_option('buildtype') == 'debug'
             'src/phone3d.c',
             'src/phone3d_model.c',
             'src/phone3d_skin.c',
+            'src/util/log.c',
+        ]],
+        ['test_phone3d_capture', [
+            'tests/test_phone3d_capture.c',
+            'src/phone3d_capture.c',
+            host_machine.system() == 'windows' ? 'src/sys/win/file.c'
+                                               : 'src/sys/unix/file.c',
+            'src/util/file.c',
             'src/util/log.c',
         ]],
         ['test_strbuf', [

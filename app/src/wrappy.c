@@ -16,6 +16,7 @@
 #include "file_pusher.h"
 #include "hwdec.h"
 #include "keyboard_sdk.h"
+#include "live_recorder.h"
 #include "mouse_sdk.h"
 #include "recorder.h"
 #include "screen.h"
@@ -55,6 +56,7 @@ struct wrappy {
     struct sc_decoder audio_decoder;
     struct sc_hwdec hwdec;
     struct sc_recorder recorder;
+    struct sc_live_recorder live_recorder;
     struct sc_video_regulator video_regulator;
 #ifdef HAVE_V4L2
     struct sc_v4l2_sink v4l2_sink;
@@ -184,6 +186,17 @@ sc_recorder_on_ended(struct sc_recorder *recorder, bool success,
     if (!success) {
         sc_push_event(SC_EVENT_RECORDER_ERROR);
     }
+}
+
+static void
+sc_live_recorder_on_ended(struct sc_live_recorder *lr, bool success,
+                          void *userdata) {
+    (void) userdata;
+
+    // Contrary to --record, a failure must not stop mirroring
+    void *data = success ? lr : NULL;
+    bool ok = sc_push_event_with_data(SC_EVENT_LIVE_RECORDER_ENDED, data);
+    (void) ok; // ignore failure
 }
 
 static void
@@ -358,6 +371,7 @@ wrappy(struct wrappy_options *options) {
     bool file_pusher_initialized = false;
     bool recorder_initialized = false;
     bool recorder_started = false;
+    bool live_recorder_initialized = false;
 #ifdef HAVE_V4L2
     bool v4l2_sink_initialized = false;
     bool v4l2_regulator_initialized = false;
@@ -623,6 +637,26 @@ wrappy(struct wrappy_options *options) {
         }
     }
 
+    if (options->phone_3d) {
+        // for the record button
+        assert(options->video);
+        static const struct sc_live_recorder_callbacks live_recorder_cbs = {
+            .on_ended = sc_live_recorder_on_ended,
+        };
+        if (!sc_live_recorder_init(&s->live_recorder, &live_recorder_cbs,
+                                   NULL)) {
+            goto end;
+        }
+        live_recorder_initialized = true;
+
+        sc_packet_source_add_sink(&s->video_demuxer.packet_source,
+                                  &s->live_recorder.video_packet_sink);
+        if (options->audio) {
+            sc_packet_source_add_sink(&s->audio_demuxer.packet_source,
+                                      &s->live_recorder.audio_packet_sink);
+        }
+    }
+
     struct sc_controller *controller = NULL;
     struct sc_key_processor *kp = NULL;
     struct sc_mouse_processor *mp = NULL;
@@ -820,6 +854,13 @@ aoa_complete:
             .phone_3d = options->phone_3d,
             .phone_model = options->phone_model,
             .phone_skin = options->phone_skin,
+            .live_recorder = live_recorder_initialized ? &s->live_recorder
+                                                       : NULL,
+            // MP4 does not support these codecs
+            .live_record_format = options->audio_codec == SC_CODEC_RAW
+                                    || options->video_codec == SC_CODEC_VP8
+                                ? SC_RECORD_FORMAT_MKV : SC_RECORD_FORMAT_MP4,
+            .device_screen_off = options->control && options->turn_screen_off,
             .render_fit = options->render_fit,
             .orientation = options->display_orientation,
             .mipmaps = options->mipmaps,
@@ -1060,6 +1101,9 @@ end:
     if (recorder_initialized) {
         sc_recorder_stop(&s->recorder);
     }
+    if (live_recorder_initialized) {
+        sc_live_recorder_stop(&s->live_recorder);
+    }
     if (screen_initialized) {
         sc_screen_interrupt(&s->screen);
     }
@@ -1183,6 +1227,10 @@ end:
     }
     if (recorder_initialized) {
         sc_recorder_destroy(&s->recorder);
+    }
+    if (live_recorder_initialized) {
+        // wait for the recording in progress, if any
+        sc_live_recorder_destroy(&s->live_recorder);
     }
 
     if (server_started) {

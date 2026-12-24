@@ -153,12 +153,28 @@ sc_phone3d_menu_init(struct sc_phone3d_menu *menu,
         add_button(root, "Back", SC_PHONE3D_ACTION_BACK);
         add_button(root, "Home", SC_PHONE3D_ACTION_HOME);
         add_button(root, "Recent apps", SC_PHONE3D_ACTION_APP_SWITCH);
+        add_button(root, "Portrait / landscape", SC_PHONE3D_ACTION_ROTATE);
         add_button(root, "Power", SC_PHONE3D_ACTION_POWER);
         add_button(root, "Volume up", SC_PHONE3D_ACTION_VOLUME_UP);
         add_button(root, "Volume down", SC_PHONE3D_ACTION_VOLUME_DOWN);
     }
 
     add_separator(root);
+    add_button(root, "Take screenshot", SC_PHONE3D_ACTION_SCREENSHOT);
+    menu->record = add_entry(root, "Start recording", SDL_TRAYENTRY_BUTTON,
+                             SC_PHONE3D_ACTION_TOGGLE_RECORDING, 0);
+    add_button(root, "Open captures folder", SC_PHONE3D_ACTION_OPEN_CAPTURES);
+    add_button(root, "Change captures folder\u2026",
+               SC_PHONE3D_ACTION_CHOOSE_CAPTURES);
+
+    add_separator(root);
+    for (int i = 0; i < SC_PHONE3D_TOGGLE_COUNT; ++i) {
+        if (i != SC_PHONE3D_TOGGLE_SCREEN_OFF || control) {
+            menu->toggles[i] =
+                add_entry(root, sc_phone3d_toggle_names[i],
+                          SDL_TRAYENTRY_CHECKBOX, SC_PHONE3D_ACTION_TOGGLE, i);
+        }
+    }
     menu->buttons = add_entry(root, "Show buttons", SDL_TRAYENTRY_CHECKBOX,
                               SC_PHONE3D_ACTION_TOGGLE_BUTTONS, 0);
     add_button(root, "Fullscreen", SC_PHONE3D_ACTION_FULLSCREEN);
@@ -189,6 +205,19 @@ sc_phone3d_menu_update(struct sc_phone3d_menu *menu,
     if (menu->buttons) {
         SDL_SetTrayEntryChecked(menu->buttons, settings->buttons);
     }
+    for (int i = 0; i < SC_PHONE3D_TOGGLE_COUNT; ++i) {
+        if (menu->toggles[i]) {
+            SDL_SetTrayEntryChecked(menu->toggles[i], settings->toggles[i]);
+        }
+    }
     fill_colors(menu, settings);
     fill_skins(menu, settings);
+}
+
+void
+sc_phone3d_menu_set_recording(struct sc_phone3d_menu *menu, bool recording) {
+    if (menu->tray && menu->record) {
+        SDL_SetTrayEntryLabel(menu->record, recording ? "Stop recording"
+                                                      : "Start recording");
+    }
 }

@@ -21,6 +21,8 @@ struct sc_phone3d_menu {
     SDL_TrayMenu *colors;
     SDL_TrayMenu *skins;
     SDL_TrayEntry *buttons;
+    SDL_TrayEntry *record;
+    SDL_TrayEntry *toggles[SC_PHONE3D_TOGGLE_COUNT]; // NULL if not available
 };
 
 // The menu is optional: on failure, a warning is logged
@@ -37,6 +39,9 @@ sc_phone3d_menu_destroy(struct sc_phone3d_menu *menu);
 void
 sc_phone3d_menu_update(struct sc_phone3d_menu *menu,
                        const struct sc_phone3d_settings *settings);
+
+void
+sc_phone3d_menu_set_recording(struct sc_phone3d_menu *menu, bool recording);
 
 struct sc_phone3d_action
 sc_phone3d_menu_decode(void *data);

@@ -76,6 +76,8 @@ wrappy --phone-3d
 | Action                        | How                                        |
 |-------------------------------|--------------------------------------------|
 | Rotate the phone              | Drag it, or scroll with the pointer off the screen |
+| Choose its angle              | Tilt button of the dock: two sliders, or Front, Left, Right and Back |
+| Portrait or landscape         | Landscape / Portrait button of the dock, if the app on the device supports it |
 | Face the screen again         | Double-click the phone, off the screen     |
 | Power and volume              | Click its side buttons                     |
 | Move the window               | <kbd>MOD</kbd> + drag                      |
@@ -97,7 +99,9 @@ cropped, equally on both sides.
 ### Phones, skins and quick actions
 
 The dock beside the phone chooses the phone or the skin, flips the phone to see
-its back, sends Back, Home and Recent apps to the device, and closes the window.
+its back, takes screenshots, records the device, sends Back, Home and Recent apps
+to it, opens the settings, enters or leaves fullscreen, and closes the window. In
+fullscreen, it is shown even if "Show buttons" is off.
 Drag the background of the dock to move the window.
 
 Choosing a phone or a skin turns the phone around and opens a sheet of cards.
@@ -107,7 +111,8 @@ to see more cards. <kbd>Esc</kbd>, a click beside the phone or the same button
 closes the sheet and turns the phone back.
 
 The same choices are in the menu in the system tray (the menu bar on macOS),
-which also has Power, Volume, Fullscreen and "Show buttons".
+which also has Power, Volume, Fullscreen, "Show buttons", and the captures and
+settings below.
 
 | Phone            | `--phone-model` | Colors |
 |------------------|-----------------|--------|
@@ -124,8 +129,31 @@ Only the look changes: the screen always mirrors the connected Android device.
 To add a skin, choose the "Add image" card and pick a file: it is copied into the skin
 library. "Open skins folder" in the menu shows this library.
 
-The phone, its color, the skin and whether the buttons are shown are remembered. Set
+The phone, its color, the skin, the settings and whether the buttons are shown are
+remembered. Set
 `WRAPPY_PHONE3D_DIR` to store them (and the skins) in another directory.
+
+### Screenshots, recordings and settings
+
+The camera button saves a PNG image, and the record button starts and stops a
+video of the device screen (never of the 3D phone), showing its duration. To
+record from the command line, see [recording](recording.md). If the device is
+rotated meanwhile, the recording continues in another file.
+
+They are saved in the `Wrappy` folder of your pictures. A message confirms it:
+click it to open the folder.
+
+The settings button opens a sheet of switches:
+
+| Setting              | Effect                                              |
+|----------------------|-----------------------------------------------------|
+| Phone in screenshots | Capture the 3D phone as it is rotated, on a transparent background, rather than only the screen |
+| Copy screenshots     | Also copy them to the clipboard                     |
+| Record sound         | Record the sound of the device with the video       |
+| Always on top        | Keep the window above the others                    |
+| Device screen off    | Turn the device screen off while mirroring (not remembered) |
+
+"Open folder" and "Change folder" are about where the captures are saved.
 
 
 ## Always on top

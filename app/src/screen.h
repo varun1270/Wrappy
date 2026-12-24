@@ -16,6 +16,7 @@
 #include "fps_counter.h"
 #include "frame_buffer.h"
 #include "input_manager.h"
+#include "live_recorder.h"
 #include "mouse_capture.h"
 #include "options.h"
 #include "phone3d.h"
@@ -87,7 +88,14 @@ struct sc_screen {
     struct sc_phone3d_ui phone_ui;
     struct sc_phone3d_menu phone_menu;
     int phone_skin_shown; // the skin on the phone, which may be a preview
-    bool phone_tick_pending; // the next animation step is scheduled
+    SDL_TimerID phone_tick; // the next animation step, or 0
+    uint32_t phone_tick_delay;
+    struct sc_live_recorder *live_recorder; // NULL if not available
+    enum sc_record_format live_record_format;
+    char *live_record_path; // the file being recorded, or NULL
+    bool live_record_stopping; // the user asked to stop
+    SDL_TimerID rotate_timer; // waiting for the device to rotate, or 0
+    bool rotate_from_landscape;
 
     struct sc_size frame_size;
     struct sc_size content_size; // rotated frame_size
@@ -158,6 +166,10 @@ struct sc_screen_params {
     bool phone_3d;
     const char *phone_model; // id of the 3D phone, or NULL
     const char *phone_skin; // image wrapping the 3D phone, or NULL
+    // for the record button of the 3D phone, or NULL
+    struct sc_live_recorder *live_recorder;
+    enum sc_record_format live_record_format;
+    bool device_screen_off; // the device screen is turned off on start
 
     enum sc_render_fit render_fit;
     enum sc_orientation orientation;

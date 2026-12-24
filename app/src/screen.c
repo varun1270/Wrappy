@@ -1,12 +1,15 @@
 #include "screen.h"
 
 #include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
 
 #include "events.h"
 #include "icon.h"
 #include "options.h"
+#include "phone3d_capture.h"
 #include "shortcut_mod.h"
 #include "util/log.h"
 #include "util/sdl.h"
@@ -298,52 +301,11 @@ sc_screen_sync_phone3d(struct sc_screen *screen);
 static void
 sc_screen_schedule_phone3d_tick(struct sc_screen *screen);
 
-// render the texture to the renderer
-//
-// Set the update_content_rect flag if the window or content size may have
-// changed, so that the content rectangle is recomputed
+// draw the texture in the given rectangle, according to the orientation
 static void
-sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
-    assert(screen->window_shown);
-
-    if (update_content_rect) {
-        sc_screen_update_content_rect(screen);
-    }
-
+sc_screen_draw_content(struct sc_screen *screen, SDL_Texture *texture,
+                       SDL_FRect geometry) {
     SDL_Renderer *renderer = screen->renderer;
-    struct sc_screen_bg_color bg = screen->bg;
-    if (screen->phone_3d) {
-        // fully transparent around the phone
-        bg.r = bg.g = bg.b = 0;
-    }
-    SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, 0);
-    sc_sdl_render_clear(renderer);
-
-    SDL_Texture *texture = screen->is_icon_active
-                         ? screen->icon_tex
-                         : sc_texture_get(&screen->tex);
-
-    if (screen->phone_3d) {
-        sc_screen_sync_phone3d(screen);
-        sc_phone3d_ui_prepare(&screen->phone_ui, renderer,
-                              sc_screen_get_window_size(screen),
-                              screen->phone.landscape);
-
-        struct sc_size frame_size;
-        if (texture && !screen->is_icon_active) {
-            frame_size = sc_texture_get_frame_size(&screen->tex);
-        }
-        sc_phone3d_render(&screen->phone, renderer, texture,
-                          screen->is_icon_active ? NULL : &frame_size,
-                          screen->orientation);
-        goto end;
-    }
-
-    if (!texture) {
-        goto end;
-    }
-
-    SDL_FRect geometry = screen->rect;
     enum sc_orientation orientation = screen->orientation;
 
     const SDL_FRect *srcrect = NULL;
@@ -392,6 +354,56 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
     if (!ok) {
         LOGE("Could not render texture: %s", SDL_GetError());
     }
+}
+
+// render the texture to the renderer
+//
+// Set the update_content_rect flag if the window or content size may have
+// changed, so that the content rectangle is recomputed
+static void
+sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
+    assert(screen->window_shown);
+
+    if (update_content_rect) {
+        sc_screen_update_content_rect(screen);
+    }
+
+    SDL_Renderer *renderer = screen->renderer;
+    struct sc_screen_bg_color bg = screen->bg;
+    if (screen->phone_3d) {
+        // fully transparent around the phone
+        bg.r = bg.g = bg.b = 0;
+    }
+    SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, 0);
+    sc_sdl_render_clear(renderer);
+
+    SDL_Texture *texture = screen->is_icon_active
+                         ? screen->icon_tex
+                         : sc_texture_get(&screen->tex);
+
+    if (screen->phone_3d) {
+        sc_screen_sync_phone3d(screen);
+        screen->phone_ui.fullscreen =
+            SDL_GetWindowFlags(screen->window) & SDL_WINDOW_FULLSCREEN;
+        sc_phone3d_ui_prepare(&screen->phone_ui, renderer,
+                              sc_screen_get_window_size(screen),
+                              screen->phone.landscape);
+
+        struct sc_size frame_size;
+        if (texture && !screen->is_icon_active) {
+            frame_size = sc_texture_get_frame_size(&screen->tex);
+        }
+        sc_phone3d_render(&screen->phone, renderer, texture,
+                          screen->is_icon_active ? NULL : &frame_size,
+                          screen->orientation);
+        goto end;
+    }
+
+    if (!texture) {
+        goto end;
+    }
+
+    sc_screen_draw_content(screen, texture, screen->rect);
 
 end:
     sc_sdl_render_present(renderer);
@@ -632,11 +644,17 @@ sc_screen_on_phone3d_timer(void *userdata, SDL_TimerID id, Uint32 interval) {
 
 static void
 sc_screen_schedule_phone3d_tick(struct sc_screen *screen) {
-    if (!screen->phone_tick_pending
-            && sc_phone3d_ui_is_animating(&screen->phone_ui)) {
-        screen->phone_tick_pending =
-            SDL_AddTimer(15, sc_screen_on_phone3d_timer, NULL);
+    uint32_t delay = sc_phone3d_ui_get_step_delay(&screen->phone_ui);
+    if (!delay || (screen->phone_tick && screen->phone_tick_delay <= delay)) {
+        return;
     }
+
+    if (screen->phone_tick) {
+        // an animation starts, do not wait for the pending step
+        SDL_RemoveTimer(screen->phone_tick);
+    }
+    screen->phone_tick = SDL_AddTimer(delay, sc_screen_on_phone3d_timer, NULL);
+    screen->phone_tick_delay = delay;
 }
 
 static void
@@ -671,8 +689,21 @@ sc_screen_init_phone3d(struct sc_screen *screen,
     screen->phone.side_width = settings->buttons ? SC_PHONE3D_UI_WIDTH : 0;
 
     bool control = screen->controller && !screen->camera;
+    if (params->always_on_top) {
+        settings->toggles[SC_PHONE3D_TOGGLE_ON_TOP] = true;
+    }
+    settings->toggles[SC_PHONE3D_TOGGLE_SCREEN_OFF] = params->device_screen_off;
+    SDL_SetWindowAlwaysOnTop(screen->window,
+                             settings->toggles[SC_PHONE3D_TOGGLE_ON_TOP]);
+
+    screen->live_recorder = params->live_recorder;
+    screen->live_record_format = params->live_record_format;
+    screen->live_record_path = NULL;
+    screen->live_record_stopping = false;
+    screen->rotate_timer = 0;
+
     sc_phone3d_ui_init(&screen->phone_ui, settings, &screen->phone, control);
-    screen->phone_tick_pending = false;
+    screen->phone_tick = 0;
     if (fallback) {
         sc_phone3d_ui_set_theme(&screen->phone_ui, fallback,
                                 sc_screen_get_phone3d_color(screen)->frame);
@@ -1044,6 +1075,7 @@ sc_screen_destroy(struct sc_screen *screen) {
         sc_phone3d_menu_destroy(&screen->phone_menu);
         sc_phone3d_ui_destroy(&screen->phone_ui);
         sc_phone3d_settings_destroy(&screen->phone_settings);
+        free(screen->live_record_path);
     }
     sc_phone3d_destroy(&screen->phone);
     av_frame_free(&screen->frame);
@@ -1506,6 +1538,266 @@ sc_screen_press_phone3d_key(struct sc_screen *screen,
     sc_input_manager_press_button(&screen->im, keycode, SC_ACTION_UP);
 }
 
+// open a directory in the file manager
+static void
+sc_screen_open_directory(const char *dir) {
+    // the path must be encoded in the URL
+    size_t len = strlen(dir);
+    char *url = malloc(3 * len + sizeof("file://"));
+    if (!url) {
+        LOG_OOM();
+        return;
+    }
+    char *out = url + sprintf(url, "file://");
+    for (const char *p = dir; *p; ++p) {
+        unsigned char c = *p;
+        if (SDL_isalnum(c) || strchr("/\\:-_.~", c)) {
+            *out++ = c;
+        } else {
+            out += sprintf(out, "%%%02X", c);
+        }
+    }
+    *out = '\0';
+
+    if (!SDL_OpenURL(url)) {
+        LOGW("Could not open the folder: %s", SDL_GetError());
+    }
+    free(url);
+}
+
+static void SDLCALL
+sc_screen_on_folder_chosen(void *userdata, const char *const *files,
+                           int filter) {
+    (void) userdata;
+    (void) filter;
+
+    if (!files) {
+        LOGW("Could not choose a folder: %s", SDL_GetError());
+        return;
+    }
+    if (!files[0]) {
+        return; // canceled
+    }
+
+    // possibly called from another thread
+    char *path = SDL_strdup(files[0]);
+    if (path
+            && !sc_push_event_with_data(SC_EVENT_PHONE3D_FOLDER_CHOSEN, path)) {
+        SDL_free(path);
+    }
+}
+
+// Draw what must be captured, and read it back: the device screen at the size
+// it is received, alone or in the phone as it is currently rotated
+static SDL_Surface *
+sc_screen_capture(struct sc_screen *screen, bool frame) {
+    SDL_Texture *texture = sc_texture_get(&screen->tex);
+    if (!texture || screen->is_icon_active) {
+        LOGW("Nothing to capture");
+        return NULL;
+    }
+
+    struct sc_phone3d *phone = &screen->phone;
+    float side_width = phone->side_width;
+    void (*overlay)(void *, SDL_Renderer *) = phone->overlay;
+
+    struct sc_size size = screen->content_size;
+    if (frame) {
+        // without the dock
+        phone->side_width = 0;
+        phone->overlay = NULL;
+        size = sc_phone3d_get_footprint(phone, screen->content_size);
+        sc_phone3d_layout(phone, size, screen->content_size);
+    }
+
+    SDL_Renderer *renderer = screen->renderer;
+    SDL_Surface *image = NULL;
+    SDL_Texture *target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                            SDL_TEXTUREACCESS_TARGET,
+                                            size.width, size.height);
+    if (target && SDL_SetRenderTarget(renderer, target)) {
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        SDL_RenderClear(renderer);
+        if (frame) {
+            struct sc_size frame_size =
+                sc_texture_get_frame_size(&screen->tex);
+            sc_phone3d_render(phone, renderer, texture, &frame_size,
+                              screen->orientation);
+        } else {
+            SDL_FRect rect = {0, 0, size.width, size.height};
+            sc_screen_draw_content(screen, texture, rect);
+        }
+
+        SDL_Surface *pixels = SDL_RenderReadPixels(renderer, NULL);
+        if (pixels) {
+            image = SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGBA32);
+            SDL_DestroySurface(pixels);
+        }
+        SDL_SetRenderTarget(renderer, NULL);
+    }
+    if (!image) {
+        LOGW("Could not capture the screen: %s", SDL_GetError());
+    } else if (frame) {
+        sc_phone3d_capture_unpremultiply(image);
+    }
+    SDL_DestroyTexture(target);
+
+    if (frame) {
+        phone->side_width = side_width;
+        phone->overlay = overlay;
+        sc_screen_update_content_rect(screen);
+    }
+    return image;
+}
+
+static void
+sc_screen_take_screenshot(struct sc_screen *screen) {
+    const struct sc_phone3d_settings *settings = &screen->phone_settings;
+
+    bool ok = false;
+    SDL_Surface *image =
+        sc_screen_capture(screen, settings->toggles[SC_PHONE3D_TOGGLE_FRAME]);
+    char *path = image && settings->captures_dir
+               ? sc_phone3d_capture_get_path(settings->captures_dir,
+                                             "Screenshot", "png")
+               : NULL;
+    if (path) {
+        ok = sc_phone3d_capture_save(image, path,
+                             settings->toggles[SC_PHONE3D_TOGGLE_CLIPBOARD]);
+        free(path);
+    }
+    SDL_DestroySurface(image);
+
+    sc_phone3d_ui_show_toast(&screen->phone_ui,
+                             ok ? "Screenshot saved" : "Screenshot failed");
+}
+
+static void
+sc_screen_set_recording(struct sc_screen *screen, bool recording) {
+    sc_phone3d_ui_set_recording(&screen->phone_ui, recording);
+    sc_phone3d_menu_set_recording(&screen->phone_menu, recording);
+}
+
+static void
+sc_screen_toggle_recording(struct sc_screen *screen) {
+    struct sc_live_recorder *lr = screen->live_recorder;
+    if (screen->live_record_path) {
+        // SC_EVENT_LIVE_RECORDER_ENDED will be sent once the file is complete
+        screen->live_record_stopping = true;
+        sc_live_recorder_stop(lr);
+        return;
+    }
+
+    const struct sc_phone3d_settings *settings = &screen->phone_settings;
+    enum sc_record_format format = screen->live_record_format;
+    char *path = lr && settings->captures_dir
+               ? sc_phone3d_capture_get_path(settings->captures_dir,
+                                             "Recording",
+                                             format == SC_RECORD_FORMAT_MP4
+                                                ? "mp4" : "mkv")
+               : NULL;
+    if (!path || !sc_live_recorder_start(lr, path, format,
+                                 settings->toggles[SC_PHONE3D_TOGGLE_SOUND])) {
+        free(path);
+        sc_phone3d_ui_show_toast(&screen->phone_ui, "Recording failed");
+        return;
+    }
+    screen->live_record_path = path;
+    screen->live_record_stopping = false;
+    sc_screen_set_recording(screen, true);
+
+    if (screen->controller) {
+        // a recording starts by a key frame, request one
+        struct sc_control_msg msg;
+        msg.type = SC_CONTROL_MSG_TYPE_RESET_VIDEO;
+        if (!sc_controller_push_msg(screen->controller, &msg)) {
+            LOGW("Could not request reset video");
+        }
+    }
+}
+
+static void
+sc_screen_on_recording_ended(struct sc_screen *screen, bool success) {
+    if (!screen->live_record_path) {
+        return;
+    }
+    sc_live_recorder_finish(screen->live_recorder);
+    if (!success) {
+        SDL_PathInfo info;
+        if (SDL_GetPathInfo(screen->live_record_path, &info) && !info.size) {
+            // stopped before the first image
+            SDL_RemovePath(screen->live_record_path);
+        } else {
+            LOGW("The recording may be incomplete: %s",
+                 screen->live_record_path);
+        }
+    }
+    free(screen->live_record_path);
+    screen->live_record_path = NULL;
+    sc_screen_set_recording(screen, false);
+    sc_phone3d_ui_show_toast(&screen->phone_ui,
+                             success ? "Recording saved" : "Recording failed");
+    if (success && !screen->live_record_stopping) {
+        // the device has been rotated, continue in another file
+        sc_screen_toggle_recording(screen);
+    }
+    if (screen->window_shown) {
+        sc_screen_render(screen, false);
+    }
+}
+
+static Uint32 SDLCALL
+sc_screen_on_rotate_timer(void *userdata, SDL_TimerID id, Uint32 interval) {
+    (void) userdata;
+    (void) id;
+    (void) interval;
+
+    bool ok = sc_push_event(SC_EVENT_PHONE3D_ROTATE_TIMEOUT);
+    (void) ok; // ignore failure
+    return 0; // one shot
+}
+
+// switch the device between portrait and landscape
+static void
+sc_screen_rotate_device(struct sc_screen *screen) {
+    assert(screen->controller);
+    if (screen->rotate_timer) {
+        return; // still rotating
+    }
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_ROTATE_DEVICE;
+    if (!sc_controller_push_msg(screen->controller, &msg)) {
+        LOGW("Could not request device rotation");
+        return;
+    }
+
+    // the application on the device may refuse to rotate
+    screen->rotate_from_landscape = screen->phone.landscape;
+    screen->rotate_timer = SDL_AddTimer(1500, sc_screen_on_rotate_timer, NULL);
+}
+
+// apply a setting which has just been switched
+static void
+sc_screen_apply_phone3d_toggle(struct sc_screen *screen,
+                               enum sc_phone3d_toggle toggle) {
+    bool on = screen->phone_settings.toggles[toggle];
+    if (toggle == SC_PHONE3D_TOGGLE_ON_TOP) {
+        if (!SDL_SetWindowAlwaysOnTop(screen->window, on)) {
+            LOGW("Could not set always on top: %s", SDL_GetError());
+        }
+    } else if (toggle == SC_PHONE3D_TOGGLE_SCREEN_OFF) {
+        assert(screen->controller);
+        struct sc_control_msg msg;
+        msg.type = SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER;
+        msg.set_display_power.on = !on;
+        if (!sc_controller_push_msg(screen->controller, &msg)) {
+            LOGW("Could not request 'set screen power mode'");
+        }
+    }
+    // the others are read when they are needed
+}
+
 // perform what has been asked from the buttons or from the menu
 static void
 sc_screen_run_phone3d_action(struct sc_screen *screen,
@@ -1562,14 +1854,31 @@ sc_screen_run_phone3d_action(struct sc_screen *screen,
         }
         case SC_PHONE3D_ACTION_OPEN_SKINS_FOLDER:
             if (settings->skins_dir) {
-                char *url;
-                if (SDL_asprintf(&url, "file://%s", settings->skins_dir) >= 0) {
-                    if (!SDL_OpenURL(url)) {
-                        LOGW("Could not open the folder: %s", SDL_GetError());
-                    }
-                    SDL_free(url);
-                }
+                sc_screen_open_directory(settings->skins_dir);
             }
+            break;
+        case SC_PHONE3D_ACTION_SCREENSHOT:
+            sc_screen_take_screenshot(screen);
+            break;
+        case SC_PHONE3D_ACTION_TOGGLE_RECORDING:
+            sc_screen_toggle_recording(screen);
+            break;
+        case SC_PHONE3D_ACTION_TOGGLE:
+            assert(action.index >= 0
+                    && action.index < SC_PHONE3D_TOGGLE_COUNT);
+            settings->toggles[action.index] = !settings->toggles[action.index];
+            sc_screen_apply_phone3d_toggle(screen, action.index);
+            changed = true;
+            break;
+        case SC_PHONE3D_ACTION_OPEN_CAPTURES:
+            if (settings->captures_dir
+                    && SDL_CreateDirectory(settings->captures_dir)) {
+                sc_screen_open_directory(settings->captures_dir);
+            }
+            break;
+        case SC_PHONE3D_ACTION_CHOOSE_CAPTURES:
+            SDL_ShowOpenFolderDialog(sc_screen_on_folder_chosen, NULL, NULL,
+                                     settings->captures_dir, false);
             break;
         case SC_PHONE3D_ACTION_FLIP:
             sc_phone3d_ui_close_panel(ui);
@@ -1583,6 +1892,9 @@ sc_screen_run_phone3d_action(struct sc_screen *screen,
             break;
         case SC_PHONE3D_ACTION_APP_SWITCH:
             sc_screen_press_phone3d_key(screen, AKEYCODE_APP_SWITCH);
+            break;
+        case SC_PHONE3D_ACTION_ROTATE:
+            sc_screen_rotate_device(screen);
             break;
         case SC_PHONE3D_ACTION_POWER:
             sc_screen_press_phone3d_key(screen, AKEYCODE_POWER);
@@ -1929,7 +2241,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                     screen, sc_phone3d_menu_decode(event->user.data1));
             return true;
         case SC_EVENT_PHONE3D_TICK:
-            screen->phone_tick_pending = false;
+            screen->phone_tick = 0;
             sc_phone3d_ui_step(&screen->phone_ui);
             if (screen->window_shown) {
                 sc_screen_render(screen, false);
@@ -1939,6 +2251,32 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             assert(screen->phone_3d);
             sc_screen_add_phone3d_skin(screen, event->user.data1);
             SDL_free(event->user.data1);
+            return true;
+        case SC_EVENT_PHONE3D_FOLDER_CHOSEN:
+            assert(screen->phone_3d);
+            if (sc_phone3d_settings_set_captures_dir(&screen->phone_settings,
+                                                     event->user.data1)) {
+                sc_phone3d_settings_save(&screen->phone_settings);
+                sc_phone3d_ui_show_toast(&screen->phone_ui, "Folder changed");
+            }
+            SDL_free(event->user.data1);
+            sc_screen_render(screen, false);
+            return true;
+        case SC_EVENT_PHONE3D_ROTATE_TIMEOUT:
+            assert(screen->phone_3d);
+            screen->rotate_timer = 0;
+            if (screen->phone.landscape == screen->rotate_from_landscape) {
+                sc_phone3d_ui_show_toast(&screen->phone_ui,
+                                         screen->rotate_from_landscape
+                                            ? "This app stays in landscape"
+                                            : "This app stays in portrait");
+                sc_screen_render(screen, false);
+            }
+            return true;
+        case SC_EVENT_LIVE_RECORDER_ENDED:
+            assert(screen->phone_3d);
+            // data1 is not NULL on success
+            sc_screen_on_recording_ended(screen, event->user.data1);
             return true;
 // If defined, then the actions are already performed by the event watcher
 #ifndef CONTINUOUS_RESIZING_WORKAROUND

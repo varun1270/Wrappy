@@ -13,6 +13,23 @@
 
 #define SETTINGS_FILENAME "settings.txt"
 
+const char *const sc_phone3d_toggle_names[SC_PHONE3D_TOGGLE_COUNT] = {
+    [SC_PHONE3D_TOGGLE_FRAME] = "Phone in screenshots",
+    [SC_PHONE3D_TOGGLE_CLIPBOARD] = "Copy screenshots",
+    [SC_PHONE3D_TOGGLE_SOUND] = "Record sound",
+    [SC_PHONE3D_TOGGLE_ON_TOP] = "Always on top",
+    [SC_PHONE3D_TOGGLE_SCREEN_OFF] = "Device screen off",
+};
+
+// identifiers in the file, NULL for what is not saved
+static const char *const TOGGLE_IDS[SC_PHONE3D_TOGGLE_COUNT] = {
+    [SC_PHONE3D_TOGGLE_FRAME] = "screenshot-frame",
+    [SC_PHONE3D_TOGGLE_CLIPBOARD] = "screenshot-copy",
+    [SC_PHONE3D_TOGGLE_SOUND] = "record-sound",
+    [SC_PHONE3D_TOGGLE_ON_TOP] = "always-on-top",
+    [SC_PHONE3D_TOGGLE_SCREEN_OFF] = NULL,
+};
+
 static bool
 is_image_name(const char *name) {
     static const char *const extensions[] = {".png", ".jpg", ".jpeg", ".webp"};
@@ -129,6 +146,35 @@ init_directories(struct sc_phone3d_settings *settings) {
 }
 
 static void
+init_captures_dir(struct sc_phone3d_settings *settings) {
+    // owned by SDL, with a trailing separator
+    const char *pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
+    if (!pictures) {
+        pictures = SDL_GetUserFolder(SDL_FOLDER_HOME);
+    }
+    char *dir;
+    if (!pictures || SDL_asprintf(&dir, "%sWrappy", pictures) < 0) {
+        LOGW("Could not find where to write captures: %s", SDL_GetError());
+        return;
+    }
+    settings->captures_dir = strdup(dir);
+    if (!settings->captures_dir) {
+        LOG_OOM();
+    }
+    SDL_free(dir);
+}
+
+static void
+load_toggle(struct sc_phone3d_settings *settings, const char *id,
+            const char *value) {
+    for (int i = 0; i < SC_PHONE3D_TOGGLE_COUNT; ++i) {
+        if (TOGGLE_IDS[i] && !strcmp(id, TOGGLE_IDS[i])) {
+            settings->toggles[i] = strcmp(value, "0") != 0;
+        }
+    }
+}
+
+static void
 load(struct sc_phone3d_settings *settings) {
     char *path = sc_file_build_path(settings->dir, SETTINGS_FILENAME);
     if (!path) {
@@ -168,6 +214,10 @@ load(struct sc_phone3d_settings *settings) {
             settings->skin = find_skin(settings, value);
         } else if (!strcmp(line, "buttons")) {
             settings->buttons = strcmp(value, "0") != 0;
+        } else if (!strcmp(line, "captures")) {
+            sc_phone3d_settings_set_captures_dir(settings, value);
+        } else {
+            load_toggle(settings, line, value);
         }
     }
 
@@ -184,7 +234,14 @@ sc_phone3d_settings_init(struct sc_phone3d_settings *settings) {
     memset(settings->colors, 0, sizeof(settings->colors));
     settings->skin = -1;
     settings->buttons = true;
+    settings->toggles[SC_PHONE3D_TOGGLE_FRAME] = true;
+    settings->toggles[SC_PHONE3D_TOGGLE_CLIPBOARD] = true;
+    settings->toggles[SC_PHONE3D_TOGGLE_SOUND] = true;
+    settings->toggles[SC_PHONE3D_TOGGLE_ON_TOP] = false;
+    settings->toggles[SC_PHONE3D_TOGGLE_SCREEN_OFF] = false;
+    settings->captures_dir = NULL;
 
+    init_captures_dir(settings);
     init_directories(settings);
     if (settings->dir) {
         scan_skins(settings);
@@ -195,6 +252,7 @@ sc_phone3d_settings_init(struct sc_phone3d_settings *settings) {
 void
 sc_phone3d_settings_destroy(struct sc_phone3d_settings *settings) {
     free_skins(settings);
+    free(settings->captures_dir);
     free(settings->skins_dir);
     free(settings->dir);
 }
@@ -228,7 +286,28 @@ sc_phone3d_settings_save(const struct sc_phone3d_settings *settings) {
         fprintf(file, "skin=%s\n", settings->skins[settings->skin]);
     }
     fprintf(file, "buttons=%d\n", settings->buttons);
+    for (int i = 0; i < SC_PHONE3D_TOGGLE_COUNT; ++i) {
+        if (TOGGLE_IDS[i]) {
+            fprintf(file, "%s=%d\n", TOGGLE_IDS[i], settings->toggles[i]);
+        }
+    }
+    if (settings->captures_dir) {
+        fprintf(file, "captures=%s\n", settings->captures_dir);
+    }
     fclose(file);
+}
+
+bool
+sc_phone3d_settings_set_captures_dir(struct sc_phone3d_settings *settings,
+                                     const char *dir) {
+    char *copy = strdup(dir);
+    if (!copy) {
+        LOG_OOM();
+        return false;
+    }
+    free(settings->captures_dir);
+    settings->captures_dir = copy;
+    return true;
 }
 
 // the file name of a path

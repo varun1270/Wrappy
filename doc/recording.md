@@ -30,6 +30,10 @@ course, not if you capture your wrappy window and audio output on the computer).
 [packet delay variation]: https://en.wikipedia.org/wiki/Packet_delay_variation
 
 
+With the [3D phone](window.md#screenshots-recordings-and-settings), recording
+may also be started and stopped at any time from a button.
+
+
 ## Format
 
 The video and audio streams are encoded on the device, but are muxed on the

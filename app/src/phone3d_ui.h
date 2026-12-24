@@ -35,6 +35,12 @@ enum sc_phone3d_action_type {
     SC_PHONE3D_ACTION_FULLSCREEN,
     SC_PHONE3D_ACTION_QUIT,
     SC_PHONE3D_ACTION_SELECT_COLOR, // index in the colors of the model
+    SC_PHONE3D_ACTION_SCREENSHOT,
+    SC_PHONE3D_ACTION_TOGGLE_RECORDING,
+    SC_PHONE3D_ACTION_TOGGLE, // enum sc_phone3d_toggle
+    SC_PHONE3D_ACTION_OPEN_CAPTURES,
+    SC_PHONE3D_ACTION_CHOOSE_CAPTURES,
+    SC_PHONE3D_ACTION_ROTATE, // between portrait and landscape
 };
 
 struct sc_phone3d_action {
@@ -52,14 +58,17 @@ enum sc_phone3d_panel {
     SC_PHONE3D_PANEL_NONE,
     SC_PHONE3D_PANEL_MODELS,
     SC_PHONE3D_PANEL_SKINS,
+    SC_PHONE3D_PANEL_SETTINGS,
+    SC_PHONE3D_PANEL_TILT,
 };
 
-#define SC_PHONE3D_DOCK_BUTTONS 7
+#define SC_PHONE3D_DOCK_BUTTONS 13
 
 struct sc_phone3d_ui {
     const struct sc_phone3d_settings *settings;
     struct sc_phone3d *phone;
     bool control; // the device can be controlled
+    bool fullscreen; // the window is in fullscreen
 
     enum sc_phone3d_panel panel;
     int hover; // what is under the pointer
@@ -73,10 +82,17 @@ struct sc_phone3d_ui {
     float scroll; // of the cards, in millimeters
     float scroll_target;
 
+    uint64_t recording_since; // 0 if not recording
+
+    // a message shown for a moment, which opens the captures if clicked
+    char toast[64];
+    uint64_t toast_at; // 0 if there is none
+
     // animations
     uint64_t opened_at; // of the sheet
     uint64_t stepped_at;
     float glow[SC_PHONE3D_DOCK_BUTTONS]; // 0 to 1, as hovered
+    float switches[SC_PHONE3D_TOGGLE_COUNT]; // 0 (off) to 1 (on)
     bool turning; // the phone turns from (from_*) to (to_*)
     uint64_t turn_at;
     float from_yaw, from_pitch, to_yaw, to_pitch;
@@ -125,7 +141,7 @@ sc_phone3d_ui_prepare(struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
 void
 sc_phone3d_ui_render(void *ui, SDL_Renderer *renderer);
 
-// Is the point over the dock or the sheet?
+// Is the point over the dock or the sheet (or is a slider being dragged)?
 bool
 sc_phone3d_ui_captures(const struct sc_phone3d_ui *ui, float x, float y);
 
@@ -157,9 +173,22 @@ sc_phone3d_ui_flip(struct sc_phone3d_ui *ui);
 void
 sc_phone3d_ui_interrupt_turn(struct sc_phone3d_ui *ui);
 
+// Show the duration of the recording in progress, or stop showing it
+void
+sc_phone3d_ui_set_recording(struct sc_phone3d_ui *ui, bool recording);
+
+// Show a message for a moment
+void
+sc_phone3d_ui_show_toast(struct sc_phone3d_ui *ui, const char *text);
+
 // Are there animations to step?
 bool
 sc_phone3d_ui_is_animating(const struct sc_phone3d_ui *ui);
+
+// Return the delay before the next call to sc_phone3d_ui_step(), in
+// milliseconds, or 0 if nothing is changing by itself
+uint32_t
+sc_phone3d_ui_get_step_delay(const struct sc_phone3d_ui *ui);
 
 void
 sc_phone3d_ui_step(struct sc_phone3d_ui *ui);
