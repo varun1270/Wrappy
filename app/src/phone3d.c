@@ -17,8 +17,6 @@
 #define PI 3.14159265f
 
 // The dimensions and the colors of the phones are in phone3d_model.c
-#define BODY_CHAMFER 1.3f
-#define PROFILE_DEPTH 7.9f // the depth the frame profile is written for
 
 // Free space around the phone in the window (for buttons, shadow and rotation)
 #define MARGIN_X 12.f
@@ -34,13 +32,15 @@
 #define SKIN_WRAP 8.f // artwork used beyond each edge of the back
 #define SKIN_RINGS 12 // of the frame profile covered by the skin
 
-#define CORNER_STEPS 12
+#define CORNER_STEPS 16
 #define OUTLINE_POINTS (4 * (CORNER_STEPS + 1))
 #define CHAMFER_STEPS 4
 #define RINGS (2 * (CHAMFER_STEPS + 1))
 #define FRAME_RINGS 19
 #define EDGE_PIECES 64 // of the straight parts of the frame
 #define CAP_STEPS 6
+
+#define IPHONE_ANTENNA 16.1f // from the top and bottom edges
 
 #define SCREEN_COLUMNS 16
 #define SCREEN_MIDDLE_ROWS 32
@@ -55,13 +55,13 @@ struct vec3 {
 
 #define material sc_phone3d_material
 
-static const struct material LENS_RIM = {0.27f, 0.27f, 0.30f, 0.35f, 12, false};
-static const struct material DARK = {0.07f, 0.07f, 0.09f, 0.10f, 30, false};
+static const struct material STEEL = {0.45f, 0.46f, 0.47f, 0.50f, 0, true};
+static const struct material DARK = {0.13f, 0.13f, 0.13f, 0.04f, 30, false};
 static const struct material GLASS = {0.015f, 0.015f, 0.02f, 0.06f, 60, false};
+static const struct material BLACK = {0.038f, 0.036f, 0.038f, 0.05f, 60, false};
 static const struct material HOLE = {0.02f, 0.02f, 0.03f, 0, 1, false};
-static const struct material LENS_CORE = {0.06f, 0.08f, 0.24f, 0.90f, 80,
+static const struct material LENS_CORE = {0.05f, 0.06f, 0.14f, 0.40f, 80,
                                           false};
-static const struct material SENSOR = {0.10f, 0.05f, 0.09f, 0.50f, 50, false};
 
 // a ring of the side of a slab, between its bottom and top faces
 struct ring {
@@ -72,28 +72,76 @@ struct ring {
     float back; // how much it takes the color of the back glass, from 0 to 1
 };
 
-// The metal frame, from the back glass to the front glass: a flat satin face
-// between two narrow rounded edges, each with a thin light line
-static const struct ring FRAME_PROFILE[FRAME_RINGS] = {
-    {BODY_CHAMFER, 0.00f, -90, 1.00f, 1},
-    {0.85f, 0.12f, -68, 1.02f, 1},
-    {0.55f, 0.32f, -52, 1.00f, 1},
-    {0.38f, 0.52f, -44, 1.45f, 0.35f},
-    {0.24f, 0.78f, -34, 0.90f, 0.25f},
-    {0.10f, 1.00f, -20, 0.74f, 0},
-    {0.04f, 1.20f, -10, 1.22f, 0},
-    {0.00f, 1.40f, -2, 1.00f, 0},
-    {0.00f, 3.00f, 0, 1.00f, 0},
-    {0.00f, 3.95f, 0, 1.00f, 0},
-    {0.00f, 4.90f, 0, 1.00f, 0},
-    {0.00f, 6.50f, 2, 1.00f, 0},
-    {0.04f, 6.70f, 10, 1.22f, 0},
-    {0.10f, 6.90f, 20, 0.76f, 0},
-    {0.24f, 7.12f, 34, 0.95f, 0},
-    {0.38f, 7.38f, 44, 1.35f, 0},
-    {0.55f, 7.58f, 52, 0.70f, 0},
-    {0.85f, 7.78f, 68, 0.90f, 0},
-    {BODY_CHAMFER, PROFILE_DEPTH, 90, 1.00f, 0},
+// The metal frames, from the back to the front. The rings 7 to 11 are always the
+// flat (or almost flat) part of the sides, and the last ones the front glass.
+
+// two narrow bevels, separated from the glasses by dark grooves
+static const struct ring GALAXY_PROFILE[FRAME_RINGS] = {
+    {1.50f, 0.00f, -90, 1.00f, 1},
+    {1.40f, 0.03f, -80, 1.10f, 0.7f},
+    {1.24f, 0.10f, -66, 0.60f, 0},
+    {0.86f, 0.30f, -56, 0.48f, 0},
+    {0.68f, 0.44f, -48, 0.98f, 0},
+    {0.32f, 0.80f, -40, 1.02f, 0},
+    {0.16f, 1.05f, -24, 0.80f, 0},
+    {0.00f, 1.45f, 0, 0.98f, 0},
+    {0.00f, 2.90f, 0, 0.98f, 0},
+    {0.00f, 3.95f, 0, 0.98f, 0},
+    {0.00f, 5.00f, 0, 0.98f, 0},
+    {0.00f, 6.45f, 0, 0.98f, 0},
+    {0.16f, 6.85f, 24, 0.90f, 0},
+    {0.40f, 7.18f, 44, 1.05f, 0},
+    {0.80f, 7.45f, 50, 0.95f, 0},
+    {0.95f, 7.56f, 56, 0.30f, 0},
+    {1.10f, 7.66f, 62, 0.04f, 0},
+    {1.35f, 7.84f, 76, 0.04f, 0},
+    {1.60f, 7.90f, 90, 1.00f, 0},
+};
+
+// polished: bright bands with a dark line between them
+static const struct ring PIXEL_PROFILE[FRAME_RINGS] = {
+    {1.65f, 0.00f, -90, 1.00f, 1},
+    {1.56f, 0.02f, -84, 0.60f, 0.8f},
+    {1.42f, 0.08f, -74, 0.16f, 0},
+    {1.24f, 0.16f, -62, 0.40f, 0},
+    {1.02f, 0.30f, -52, 1.06f, 0},
+    {0.56f, 0.68f, -40, 1.08f, 0},
+    {0.38f, 0.92f, -28, 0.42f, 0},
+    {0.10f, 1.50f, -8, 0.92f, 0},
+    {0.00f, 2.60f, 0, 1.00f, 0},
+    {0.00f, 4.30f, 0, 1.00f, 0},
+    {0.00f, 6.00f, 0, 1.00f, 0},
+    {0.10f, 7.10f, 8, 0.92f, 0},
+    {0.32f, 7.62f, 28, 0.95f, 0},
+    {0.56f, 7.92f, 40, 1.08f, 0},
+    {0.86f, 8.18f, 52, 1.00f, 0},
+    {1.00f, 8.28f, 58, 0.36f, 0},
+    {1.30f, 8.44f, 66, 0.12f, 0},
+    {1.65f, 8.56f, 80, 0.03f, 0},
+    {1.95f, 8.60f, 90, 1.00f, 0},
+};
+
+// one block of satin metal, rounded all the way to its back
+static const struct ring IPHONE_PROFILE[FRAME_RINGS] = {
+    {3.79f, 0.00f, -90, 1.00f, 1},
+    {2.85f, 0.01f, -85, 1.00f, 0.3f},
+    {2.10f, 0.05f, -78, 1.00f, 0},
+    {1.50f, 0.17f, -70, 1.00f, 0},
+    {1.05f, 0.35f, -58, 1.00f, 0},
+    {0.50f, 0.82f, -38, 1.00f, 0},
+    {0.17f, 1.52f, -18, 1.00f, 0},
+    {0.03f, 2.40f, -5, 1.00f, 0},
+    {0.00f, 3.40f, 0, 1.00f, 0},
+    {0.00f, 4.38f, 0, 1.00f, 0},
+    {0.00f, 5.20f, 0, 1.00f, 0},
+    {0.02f, 6.20f, 3, 1.00f, 0},
+    {0.15f, 7.37f, 12, 1.00f, 0},
+    {0.45f, 8.02f, 30, 1.00f, 0},
+    {0.90f, 8.62f, 60, 1.00f, 0},
+    {1.14f, 8.66f, 80, 0.70f, 0},
+    {1.24f, 8.67f, 82, 0.04f, 0},
+    {2.10f, 8.72f, 86, 0.03f, 0},
+    {2.61f, 8.75f, 90, 1.00f, 0},
 };
 
 // an extruded rounded rectangle with rounded edges
@@ -103,6 +151,7 @@ struct slab {
     struct vec3 origin; // center of the bottom face
     struct vec3 ax, ay, az; // az is the extrusion direction
     float hw, hh, radius, depth, chamfer;
+    float power; // of the corners, 0 for circular ones
     const struct material *top;
     const struct material *bottom;
     const struct material *side;
@@ -172,6 +221,19 @@ static inline struct vec3
 normalize(struct vec3 a) {
     float len = sqrtf(dot(a, a));
     return len > 0 ? mul(a, 1 / len) : a;
+}
+
+static const struct ring *
+get_frame_profile(const struct sc_phone3d_model *model) {
+    switch (model->style) {
+        case SC_PHONE3D_STYLE_GALAXY:
+            return GALAXY_PROFILE;
+        case SC_PHONE3D_STYLE_PIXEL:
+            return PIXEL_PROFILE;
+        default:
+            assert(model->style == SC_PHONE3D_STYLE_IPHONE);
+            return IPHONE_PROFILE;
+    }
 }
 
 // some rotated views are larger than the front view: the factor to apply to
@@ -279,56 +341,83 @@ is_facing(const struct camera *c, struct vec3 point, struct vec3 normal) {
     return dot(to_world(c, normal), sub(c->eye, to_world(c, point))) > 0;
 }
 
+static inline float
+bump(float d, float width) {
+    return expf(-(d / width) * (d / width));
+}
+
+static inline float
+smoothstep(float from, float to, float v) {
+    float t = fminf(1, fmaxf(0, (v - from) / (to - from)));
+    return t * t * (3 - 2 * t);
+}
+
+// How a satin metal reflects the studio around it, from its normal seen by the
+// viewer: a large light at the top left, reflected by the edges turned to it,
+// and a narrow one on the right, beyond a dark area. The faces turned to the
+// viewer keep their color.
+static void
+get_metal_light(const struct material *mat, struct vec3 n, float *diffuse,
+                float *white) {
+    float tilt = hypotf(n.x, n.y);
+    float right = tilt > 0 ? n.x / tilt : 0;
+    float down = tilt > 0 ? n.y / tilt : 0;
+
+    float opposite = smoothstep(-0.2f, 0.9f, right);
+    float light = (1 - opposite) * (1 - (down > 0 ? 0.55f : 0.35f) * down)
+                * bump(tilt - 0.51f, tilt < 0.51f ? 0.28f : 0.21f);
+    float narrow_light = opposite * bump(tilt - 0.65f, 0.09f);
+    float dark = fmaxf(opposite, 0.4f * down) * smoothstep(0, 0.08f, tilt)
+               * bump(tilt - 0.34f, 0.26f);
+
+    float strength = mat->specular;
+    *diffuse = 1 + 0.6f * strength * light - 0.6f * sqrtf(strength) * dark
+                 - 0.2f * smoothstep(0.75f, 1, tilt);
+    *white = strength * (0.34f * light + 0.50f * narrow_light);
+}
+
 static SDL_FColor
 shade(const struct camera *c, const struct material *mat, struct vec3 point,
-      struct vec3 normal) {
+      struct vec3 normal, float tint) {
     // the light is attached to the viewer, so highlights move on rotation
-    struct vec3 light = normalize(vec3(-0.45f, -0.55f, 0.70f));
     struct vec3 n = normalize(to_world(c, normal));
+
+    if (mat->metal) {
+        float diffuse;
+        float white;
+        get_metal_light(mat, n, &diffuse, &white);
+
+        // the metal is lighter at the top than at the bottom
+        float along = point.y / c->model->half_height;
+        diffuse *= tint * (1 - SC_PHONE3D_METAL_FALLOFF * along);
+        white *= fminf(1, tint);
+
+        // reflections of the lights sliding along the metal on rotation
+        float shift = 0.6f * n.y + 0.4f * n.x + 0.6f * c->sweep;
+        white += c->shine * mat->specular
+               * (0.10f * bump(along + 0.45f - shift, 0.38f)
+                  + 0.07f * bump(along - 0.55f - shift, 0.30f));
+
+        SDL_FColor color = {
+            sc_phone3d_model_light(mat->r, diffuse, white),
+            sc_phone3d_model_light(mat->g, diffuse, white),
+            sc_phone3d_model_light(mat->b, diffuse, white),
+            1,
+        };
+        return color;
+    }
+
+    struct vec3 light = normalize(vec3(-0.45f, -0.55f, 0.70f));
     struct vec3 view = normalize(sub(c->eye, to_world(c, point)));
     struct vec3 half = normalize(add(light, view));
-
     float diffuse = 0.45f + 0.65f * fmaxf(0, dot(n, light));
     float specular = mat->specular
                    * powf(fmaxf(0, dot(n, half)), mat->shininess);
 
-    if (mat->metal) {
-        // like the back, the metal is lighter at the top than at the bottom
-        diffuse *= 1.00f - 0.17f * point.y / c->model->half_height;
-
-        // a second light from the right, to make the edges glint
-        struct vec3 rim = normalize(vec3(0.85f, -0.20f, 0.25f));
-        struct vec3 rim_half = normalize(add(rim, view));
-        specular += 0.22f * powf(fmaxf(0, dot(n, rim_half)), 14);
-
-        // reflections of the lights sliding along the metal on rotation
-        float along = point.y / c->model->half_height;
-        float shift = 0.6f * n.y + 0.4f * n.x + 0.6f * c->sweep;
-        float first = (along + 0.45f - shift) / 0.38f;
-        float second = (along - 0.55f - shift) / 0.30f;
-        specular += (0.03f + 0.10f * c->shine) * expf(-first * first)
-                  + (0.02f + 0.07f * c->shine) * expf(-second * second);
-
-        // the rounded ends reflect the light as a soft band across the frame
-        struct vec3 m = normalize(normal);
-        float band = (fabsf(m.y) - 0.72f) / 0.10f;
-        float shade_below = (m.y - 0.92f) / 0.07f;
-        float side = expf(-m.z * m.z / 0.12f);
-        float glow = side * expf(-band * band);
-        specular += 0.10f * glow;
-        diffuse *= 1 + (m.y < 0 ? 0.22f : 0.85f) * glow;
-        diffuse *= 1 - 0.28f * side * expf(-shade_below * shade_below);
-    }
-
-    if (mat == &LENS_RIM) {
-        // the metal rings of the lenses are lighter on their upper side
-        diffuse *= 1 - 0.65f * normalize(normal).y;
-    }
-
     SDL_FColor color = {
-        fminf(1, mat->r * diffuse + specular),
-        fminf(1, mat->g * diffuse + specular),
-        fminf(1, mat->b * diffuse + specular),
+        fminf(1, tint * (mat->r * diffuse + specular)),
+        fminf(1, tint * (mat->g * diffuse + specular)),
+        fminf(1, tint * (mat->b * diffuse + specular)),
         1,
     };
     return color;
@@ -407,9 +496,12 @@ vertex(float x, float y, SDL_FColor color) {
 
 // point i of the outline of a rounded rectangle centered on (0, 0), reduced by
 // inset, along with the outward normal
+//
+// The corners are quarters of a superellipse of exponent power (0 and 2 for a
+// circle), its extent being the radius.
 static void
-get_outline_point(float hw, float hh, float radius, float inset, int i,
-                  float *x, float *y, float *nx, float *ny) {
+get_outline_point(float hw, float hh, float radius, float power, float inset,
+                  int i, float *x, float *y, float *nx, float *ny) {
     static const float sx[] = {1, -1, -1, 1};
     static const float sy[] = {1, 1, -1, -1};
 
@@ -419,8 +511,26 @@ get_outline_point(float hw, float hh, float radius, float inset, int i,
 
     *nx = cosf(angle);
     *ny = sinf(angle);
-    *x = sx[corner] * (hw - radius) + (radius - inset) * *nx;
-    *y = sy[corner] * (hh - radius) + (radius - inset) * *ny;
+    float px = *nx;
+    float py = *ny;
+    if (power && power != 2) {
+        float ax = powf(fabsf(*nx), 2 / power);
+        float ay = powf(fabsf(*ny), 2 / power);
+        // the corners start at a multiple of PI/2, where one is almost 0
+        int step_x = corner & 1 ? CORNER_STEPS - step : step;
+        ax = step_x == CORNER_STEPS ? 0 : ax;
+        ay = step_x == 0 ? 0 : ay;
+        px = sx[corner] * ax;
+        py = sy[corner] * ay;
+        // the gradient of |x|^power + |y|^power
+        float gx = powf(ax, power - 1);
+        float gy = powf(ay, power - 1);
+        float length = hypotf(gx, gy);
+        *nx = sx[corner] * gx / length;
+        *ny = sy[corner] * gy / length;
+    }
+    *x = sx[corner] * (hw - radius) + radius * px - inset * *nx;
+    *y = sy[corner] * (hh - radius) + radius * py - inset * *ny;
 }
 
 static struct vec3
@@ -463,7 +573,7 @@ get_ring_vertex(const struct slab *slab, int ring, int i,
         const struct ring *r = &slab->profile[ring];
         angle = r->angle * PI / 180;
         inset = r->inset;
-        n = r->height * slab->depth / PROFILE_DEPTH;
+        n = r->height;
         tint = r->tint;
         back = r->back;
     } else {
@@ -478,8 +588,8 @@ get_ring_vertex(const struct slab *slab, int ring, int i,
     }
 
     float x, y, nx, ny;
-    get_outline_point(slab->hw, slab->hh, slab->radius, inset, i, &x, &y, &nx,
-                      &ny);
+    get_outline_point(slab->hw, slab->hh, slab->radius, slab->power, inset, i,
+                      &x, &y, &nx, &ny);
 
     out->position = slab_point(slab, x, y, n);
     out->normal = slab_direction(slab, nx * cosf(angle), ny * cosf(angle),
@@ -499,8 +609,8 @@ get_ring_vertex(const struct slab *slab, int ring, int i,
             const struct ring *b = &slab->profile[k];
             length += hypotf(b->inset - a->inset, b->height - a->height);
         }
-        get_outline_point(slab->hw, slab->hh, slab->radius, slab->chamfer, i,
-                          &x, &y, &nx, &ny);
+        get_outline_point(slab->hw, slab->hh, slab->radius, slab->power,
+                          slab->chamfer, i, &x, &y, &nx, &ny);
         out->skin_x = x + nx * length;
         out->skin_y = y + ny * length;
     }
@@ -510,9 +620,12 @@ get_ring_vertex(const struct slab *slab, int ring, int i,
 static void
 get_cap_vertex(const struct slab *slab, bool top, float t, int i,
                struct mesh_vertex *out) {
+    // the edges of the profile may be different
+    float inset = slab->profile && top ? slab->profile[FRAME_RINGS - 1].inset
+                                       : slab->chamfer;
     float x, y, nx, ny;
-    get_outline_point(slab->hw, slab->hh, slab->radius, slab->chamfer, i, &x,
-                      &y, &nx, &ny);
+    get_outline_point(slab->hw, slab->hh, slab->radius, slab->power, inset, i,
+                      &x, &y, &nx, &ny);
 
     out->position = slab_point(slab, x * t, y * t, top ? slab->depth : 0);
     out->normal = slab_direction(slab, 0, 0, top ? 1 : -1);
@@ -587,7 +700,8 @@ get_skin_gloss(const struct camera *camera, struct vec3 point,
 
 static SDL_FColor
 shade_vertex(const struct camera *camera, const struct mesh_vertex *v) {
-    SDL_FColor color = shade(camera, v->material, v->position, v->normal);
+    SDL_FColor color = shade(camera, v->material, v->position, v->normal,
+                             v->tint);
     if (v->back > 0) {
         // the edge next to the back glass continues its color
         const struct sc_phone3d_model *model = camera->model;
@@ -602,9 +716,6 @@ shade_vertex(const struct camera *camera, const struct mesh_vertex *v) {
         color.g += v->back * (glass.g * lit - color.g);
         color.b += v->back * (glass.b * lit - color.b);
     }
-    color.r = fminf(1, color.r * v->tint);
-    color.g = fminf(1, color.g * v->tint);
-    color.b = fminf(1, color.b * v->tint);
     return color;
 }
 
@@ -861,16 +972,16 @@ draw_decal(struct batch *batch, const struct camera *camera,
     struct point outline[OUTLINE_POINTS];
     for (int i = 0; i < OUTLINE_POINTS; ++i) {
         float x, y, nx, ny;
-        get_outline_point(hw, hh, radius, 0, i, &x, &y, &nx, &ny);
+        get_outline_point(hw, hh, radius, 2, 0, i, &x, &y, &nx, &ny);
         struct vec3 p = add(center, add(mul(ax, x), mul(ay, y)));
         SDL_FPoint s = project(camera, p);
         outline[i].x = s.x;
         outline[i].y = s.y;
-        outline[i].color = shade(camera, mat, p, normal);
+        outline[i].color = shade(camera, mat, p, normal, 1);
     }
 
     SDL_FPoint s = project(camera, center);
-    SDL_Vertex middle = vertex(s.x, s.y, shade(camera, mat, center, normal));
+    SDL_Vertex middle = vertex(s.x, s.y, shade(camera, mat, center, normal, 1));
     for (int i = 0; i < OUTLINE_POINTS; ++i) {
         int j = (i + 1) % OUTLINE_POINTS;
         batch_triangle(batch, middle,
@@ -894,11 +1005,12 @@ get_body(const struct sc_phone3d_model *model) {
         .hh = model->half_height,
         .radius = model->radius,
         .depth = model->depth,
-        .chamfer = BODY_CHAMFER,
+        .chamfer = get_frame_profile(model)[0].inset,
+        .power = model->corner_power,
         .top = &GLASS,
         .bottom = NULL, // the textured back
         .side = &model->frame,
-        .profile = FRAME_PROFILE,
+        .profile = get_frame_profile(model),
     };
     return slab;
 }
@@ -935,18 +1047,19 @@ get_back_part(const struct sc_phone3d_model *model, float left, float top,
 }
 
 // positions measured from the left and top edges, as seen from the back
-#define ISLAND_LEFT 14.6f
-#define ISLAND_TOP 33.f
-#define ISLAND_HALF_WIDTH 10.3f
-#define ISLAND_HALF_HEIGHT 28.4f
-#define ISLAND_HEIGHT 2.4f
-#define LENS_RADIUS 8.3f
-#define LENS_HEIGHT 1.9f
-#define SIDE_LENS_LEFT 32.6f
-#define SIDE_LENS_RADIUS 4.85f
+#define ISLAND_LEFT 14.88f
+#define ISLAND_TOP 33.2f
+#define ISLAND_HALF_WIDTH 10.4f
+#define ISLAND_HALF_HEIGHT 28.9f
+#define ISLAND_HEIGHT 2.6f
+#define LENS_RADIUS 8.47f
+#define LENS_HEIGHT 1.95f
+#define SIDE_LENS_LEFT 33.f
+#define SIDE_LENS_RADIUS 4.78f
 #define SIDE_LENS_HEIGHT 1.7f
-#define FLASH_TOP 23.8f
-static const float LENS_TOPS[] = {14.6f, 32.8f, 51.f};
+#define FLASH_TOP 24.07f
+#define FLASH_RADIUS 2.02f
+static const float LENS_TOPS[] = {14.9f, 33.1f, 51.4f};
 
 static struct slab
 get_camera_island(const struct sc_phone3d_model *model) {
@@ -955,13 +1068,13 @@ get_camera_island(const struct sc_phone3d_model *model) {
                          0.7f, &model->ring);
 }
 
-// Draw a rounded rectangle of the back, at the given height above it, with the
-// back texture. A light overlay may be added instead of the texture.
+// Draw a rounded rectangle of the back (reduced by inset, like the flat faces of
+// the slabs), at the given height above it, with the back texture. A light overlay may be added instead of the texture.
 static void
 draw_back_surface(struct batch *batch, const struct camera *camera,
                   SDL_Texture *texture, float left, float top, float height,
-                  float hw, float hh, float radius, float brightness,
-                  float sheen) {
+                  float hw, float hh, float radius, float power, float inset,
+                  float brightness, float sheen) {
     const struct sc_phone3d_model *model = camera->model;
     struct vec3 center = back_point(model, left, top, height);
     struct vec3 normal = vec3(0, 0, -1);
@@ -980,11 +1093,14 @@ draw_back_surface(struct batch *batch, const struct camera *camera,
     batch_set_texture(batch, texture);
     for (int row = 0; row < SCREEN_ROWS; ++row) {
         float y;
+        float half_width;
         int from_bottom = SCREEN_ROWS - 1 - row;
         if (row <= CORNER_STEPS || from_bottom <= CORNER_STEPS) {
+            // exactly the points of the outline, to not leave any gap
             int step = row <= CORNER_STEPS ? row : from_bottom;
-            float angle = PI / 2 * step / CORNER_STEPS;
-            y = hh - radius + radius * cosf(angle);
+            float nx, ny;
+            get_outline_point(hw, hh, radius, power, inset, CORNER_STEPS - step,
+                              &half_width, &y, &nx, &ny);
             if (row <= CORNER_STEPS) {
                 y = -y;
             }
@@ -992,11 +1108,8 @@ draw_back_surface(struct batch *batch, const struct camera *camera,
             float t = (float) (row - CORNER_STEPS)
                     / (SCREEN_ROWS - 1 - 2 * CORNER_STEPS);
             y = (hh - radius) * (2 * t - 1);
+            half_width = hw - inset;
         }
-
-        float corner = fmaxf(0, fabsf(y) - (hh - radius));
-        float half_width = hw - radius
-                         + sqrtf(fmaxf(0, radius * radius - corner * corner));
 
         for (int column = 0; column <= SCREEN_COLUMNS; ++column) {
             float x = half_width * (2.f * column / SCREEN_COLUMNS - 1);
@@ -1038,11 +1151,12 @@ draw_back_surface(struct batch *batch, const struct camera *camera,
     batch_set_texture(batch, NULL);
 }
 
-// a textured circle parallel to the back face
+// a textured circle parallel to the back face, its texture being one of several
+// tiles side by side
 static void
 draw_back_circle(struct batch *batch, const struct camera *camera,
-                 SDL_Texture *texture, float left, float top, float height,
-                 float radius) {
+                 SDL_Texture *texture, int tile, int tiles, float left,
+                 float top, float height, float radius) {
     struct vec3 center = back_point(camera->model, left, top, height);
     if (!is_facing(camera, center, vec3(0, 0, -1))) {
         return;
@@ -1065,7 +1179,7 @@ draw_back_circle(struct batch *batch, const struct camera *camera,
                 struct vec3 p = add(center, vec3(-x * radius, y * radius, 0));
                 SDL_FPoint sp = project(camera, p);
                 v[k] = vertex(sp.x, sp.y, white);
-                v[k].tex_coord.x = 0.5f + 0.5f * x;
+                v[k].tex_coord.x = (tile + 0.5f + 0.5f * x) / tiles;
                 v[k].tex_coord.y = 0.5f + 0.5f * y;
             }
             batch_quad(batch, v[0], v[1], v[2], v[3]);
@@ -1077,18 +1191,20 @@ draw_back_circle(struct batch *batch, const struct camera *camera,
 // the soft shadow of a protrusion on the back
 static void
 draw_back_shadow(struct batch *batch, const struct camera *camera, float left,
-                 float top, float hw, float hh, float radius) {
+                 float top, float height, float hw, float hh, float radius,
+                 float alpha) {
     // the light comes from the top left
-    struct vec3 center = back_point(camera->model, left + 0.7f, top + 1.2f, 0);
+    struct vec3 center =
+        back_point(camera->model, left + 0.8f, top + 0.9f, height);
     if (!is_facing(camera, center, vec3(0, 0, -1))) {
         return;
     }
 
-    SDL_FColor color = {0.02f, 0.02f, 0.05f, 0.34f};
+    SDL_FColor color = {0.02f, 0.02f, 0.05f, alpha};
     struct point outline[OUTLINE_POINTS];
     for (int i = 0; i < OUTLINE_POINTS; ++i) {
         float x, y, nx, ny;
-        get_outline_point(hw, hh, radius, 0, i, &x, &y, &nx, &ny);
+        get_outline_point(hw, hh, radius, 2, 0, i, &x, &y, &nx, &ny);
         SDL_FPoint p = project(camera, add(center, vec3(-x, y, 0)));
         outline[i].x = p.x;
         outline[i].y = p.y;
@@ -1197,7 +1313,7 @@ draw_island_glass(struct batch *batch, const struct camera *camera) {
         for (int k = 0; k < 3; ++k) {
             float x, y, nx, ny;
             get_outline_point(ISLAND_HALF_WIDTH, ISLAND_HALF_HEIGHT,
-                              ISLAND_HALF_WIDTH, insets[k],
+                              ISLAND_HALF_WIDTH, 2, insets[k],
                               i % OUTLINE_POINTS, &x, &y, &nx, &ny);
             float facing = nx * cosf(theta) + ny * sinf(theta);
             float alpha = 0.14f + 0.66f * powf(fmaxf(0, facing), 4)
@@ -1231,25 +1347,29 @@ draw_back_cutout(struct batch *batch, const struct camera *camera, float left,
                &camera->model->ring);
 }
 
+// a lens standing out of the back, its glass surrounded by a metal ring
 static void
 draw_lens(struct batch *batch, const struct camera *camera,
-          const struct sc_phone3d *phone, float left, float top, float base,
-          float radius, float depth) {
+          const struct sc_phone3d *phone, int tile, float left, float top,
+          float base, float radius, float depth, float glass_radius,
+          const struct material *metal) {
     struct slab ring = get_back_part(camera->model, left, top, base, radius,
-                                     radius, radius, depth, 0.45f, &LENS_RIM);
+                                     radius, radius, depth, 0.6f, metal);
+    ring.top = metal;
     draw_slab(batch, camera, &ring);
-    draw_back_circle(batch, camera, phone->lens_texture, left, top,
-                     base + depth, radius - 0.2f);
+    draw_back_circle(batch, camera, phone->lens_texture, tile,
+                     SC_PHONE3D_LENS_TILES, left, top, base + depth + 0.01f,
+                     glass_radius);
 
-    // the domed cover glass reflects the lights, depending on the rotation
+    // the cover glass reflects the lights when the phone is turned
     struct vec3 center = back_point(camera->model, left, top, base + depth);
     if (is_facing(camera, center, vec3(0, 0, -1))) {
         struct vec3 n = to_world(camera, vec3(0, 0, -1));
         float theta = -0.72f * PI + 2.2f * (n.x + n.y);
         draw_glint_arc(batch, camera, center, radius, theta, 0.55f * PI,
-                       0.34f);
+                       0.24f * camera->shine);
         draw_glint_arc(batch, camera, center, radius, theta + PI, 0.30f * PI,
-                       0.14f);
+                       0.10f * camera->shine);
     }
 }
 
@@ -1277,9 +1397,8 @@ draw_island(struct batch *batch, const struct camera *camera,
         draw_back_surface(batch, camera,
                           camera->skin ? camera->skin : phone->back_texture,
                           ISLAND_LEFT,
-                          ISLAND_TOP, ISLAND_HEIGHT, ISLAND_HALF_WIDTH - 0.7f,
-                          ISLAND_HALF_HEIGHT - 0.7f, ISLAND_HALF_WIDTH - 0.7f,
-                          0.93f, 0);
+                          ISLAND_TOP, ISLAND_HEIGHT, ISLAND_HALF_WIDTH,
+                          ISLAND_HALF_HEIGHT, ISLAND_HALF_WIDTH, 2, 0.7f, 1, 0);
         if (camera->skin) {
             for (int i = 0; i < 3; ++i) {
                 draw_back_cutout(batch, camera, ISLAND_LEFT, LENS_TOPS[i],
@@ -1301,8 +1420,13 @@ draw_island(struct batch *batch, const struct camera *camera,
     }
 
     for (int i = 0; i < 3; ++i) {
-        draw_lens(batch, camera, phone, ISLAND_LEFT, LENS_TOPS[i],
-                  ISLAND_HEIGHT, LENS_RADIUS, LENS_HEIGHT);
+        if (back_visible) {
+            draw_back_shadow(batch, camera, ISLAND_LEFT, LENS_TOPS[i],
+                             ISLAND_HEIGHT, LENS_RADIUS - 0.5f,
+                             LENS_RADIUS - 0.5f, LENS_RADIUS - 0.5f, 0.16f);
+        }
+        draw_lens(batch, camera, phone, 0, ISLAND_LEFT, LENS_TOPS[i],
+                  ISLAND_HEIGHT, LENS_RADIUS, LENS_HEIGHT, 7.7f, &STEEL);
     }
     if (!back_visible) {
         draw_slab(batch, camera, &island);
@@ -1320,23 +1444,24 @@ draw_galaxy_cameras(struct batch *batch, const struct camera *camera,
     const struct sc_phone3d_model *model = camera->model;
 
     if (back_visible) {
-        draw_back_shadow(batch, camera, ISLAND_LEFT, ISLAND_TOP,
-                         ISLAND_HALF_WIDTH, ISLAND_HALF_HEIGHT,
-                         ISLAND_HALF_WIDTH);
+        draw_back_shadow(batch, camera, ISLAND_LEFT, ISLAND_TOP, 0,
+                         ISLAND_HALF_WIDTH - 0.3f, ISLAND_HALF_HEIGHT - 0.3f,
+                         ISLAND_HALF_WIDTH - 0.3f, 0.30f);
         for (int i = 0; i < 2; ++i) {
-            draw_back_shadow(batch, camera, SIDE_LENS_LEFT, LENS_TOPS[i],
-                             SIDE_LENS_RADIUS, SIDE_LENS_RADIUS,
-                             SIDE_LENS_RADIUS);
+            draw_back_shadow(batch, camera, SIDE_LENS_LEFT, LENS_TOPS[i], 0,
+                             SIDE_LENS_RADIUS - 0.5f, SIDE_LENS_RADIUS - 0.5f,
+                             SIDE_LENS_RADIUS - 0.5f, 0.24f);
         }
         if (camera->skin) {
             for (int i = 0; i < 2; ++i) {
                 draw_back_cutout(batch, camera, SIDE_LENS_LEFT, LENS_TOPS[i],
                                  0, SIDE_LENS_RADIUS);
             }
-            draw_back_cutout(batch, camera, SIDE_LENS_LEFT, FLASH_TOP, 0, 2.2f);
+            draw_back_cutout(batch, camera, SIDE_LENS_LEFT, FLASH_TOP, 0,
+                             FLASH_RADIUS);
         }
-        draw_back_circle(batch, camera, phone->flash_texture, SIDE_LENS_LEFT,
-                         FLASH_TOP, 0, 2.2f);
+        draw_back_circle(batch, camera, phone->flash_texture, 0, 1,
+                         SIDE_LENS_LEFT, FLASH_TOP, 0, FLASH_RADIUS);
     }
 
     // draw the protruding groups from the farthest to the closest
@@ -1363,9 +1488,9 @@ draw_galaxy_cameras(struct batch *batch, const struct camera *camera,
         if (order[i] == 0) {
             draw_island(batch, camera, phone, back_visible);
         } else {
-            draw_lens(batch, camera, phone, SIDE_LENS_LEFT,
+            draw_lens(batch, camera, phone, order[i], SIDE_LENS_LEFT,
                       LENS_TOPS[order[i] - 1], 0, SIDE_LENS_RADIUS,
-                      SIDE_LENS_HEIGHT);
+                      SIDE_LENS_HEIGHT, 4.25f, &STEEL);
         }
     }
 }
@@ -1381,119 +1506,212 @@ draw_back_decal(struct batch *batch, const struct camera *camera, float left,
                vec3(0, 1, 0), vec3(0, 0, -1), hw, hh, radius, mat);
 }
 
-// a lens almost flush with the surface, under its glass
-static void
-draw_flush_lens(struct batch *batch, const struct camera *camera,
-                const struct sc_phone3d *phone, float left, float top,
-                float height, float radius) {
-    draw_back_decal(batch, camera, left, top, height + 0.02f, radius + 0.6f,
-                    radius + 0.6f, &LENS_RIM);
-    draw_back_circle(batch, camera, phone->lens_texture, left, top,
-                     height + 0.05f, radius);
-
-    struct vec3 center = back_point(camera->model, left, top, height + 0.05f);
-    if (is_facing(camera, center, vec3(0, 0, -1))) {
-        struct vec3 n = to_world(camera, vec3(0, 0, -1));
-        float theta = -0.72f * PI + 2.2f * (n.x + n.y);
-        draw_glint_arc(batch, camera, center, radius, theta, 0.55f * PI,
-                       0.34f);
-    }
-}
-
-// a plate raised from the back, covered by the skin if any
-static void
-draw_plate(struct batch *batch, const struct camera *camera,
-           const struct sc_phone3d *phone, float left, float top, float hw,
-           float hh, float radius, float height) {
-    struct slab plate = get_back_part(camera->model, left, top, 0, hw, hh,
-                                      radius, height, 0.8f,
-                                      &camera->model->ring);
-    draw_slab(batch, camera, &plate);
-    draw_back_surface(batch, camera,
-                      camera->skin ? camera->skin : phone->back_texture, left,
-                      top, height, hw - 0.8f, hh - 0.8f, radius - 0.8f, 1.04f,
-                      0);
-}
-
-#define BAR_TOP 23.f
-#define BAR_HALF_WIDTH 32.8f
-#define BAR_HALF_HEIGHT 11.6f
+#define BAR_TOP SC_PHONE3D_BAR_TOP
+#define BAR_HALF_WIDTH SC_PHONE3D_BAR_HALF_WIDTH
+#define BAR_HALF_HEIGHT SC_PHONE3D_BAR_HALF_HEIGHT
 #define BAR_HEIGHT 3.4f
-#define GLASS_LEFT 28.5f
+#define BAR_CHAMFER 0.45f
+#define GLASS_LEFT 28.85f
+#define GLASS_HALF_WIDTH 24.75f
+#define GLASS_HALF_HEIGHT 10.3f
 
 // the camera bar of the Pixel
 static void
 draw_pixel_cameras(struct batch *batch, const struct camera *camera,
                    const struct sc_phone3d *phone, bool back_visible) {
-    float middle = camera->model->half_width;
+    static const float lenses[SC_PHONE3D_LENS_TILES] = {13.4f, 28.1f, 40.f};
+    static const float extents[] = {SC_PHONE3D_PIXEL_LENS_EXTENTS};
+    const struct sc_phone3d_model *model = camera->model;
+    float middle = model->half_width;
+
+    struct slab bar = get_back_part(model, middle, BAR_TOP, 0, BAR_HALF_WIDTH,
+                                    BAR_HALF_HEIGHT, BAR_HALF_HEIGHT,
+                                    BAR_HEIGHT, BAR_CHAMFER, &model->ring);
     if (!back_visible) {
-        struct slab bar = get_back_part(camera->model, middle, BAR_TOP, 0,
-                                        BAR_HALF_WIDTH, BAR_HALF_HEIGHT,
-                                        BAR_HALF_HEIGHT, BAR_HEIGHT, 0.8f,
-                                        &camera->model->ring);
         draw_slab(batch, camera, &bar);
         return;
     }
 
-    draw_back_shadow(batch, camera, middle, BAR_TOP, BAR_HALF_WIDTH,
-                     BAR_HALF_HEIGHT, BAR_HALF_HEIGHT);
-    draw_plate(batch, camera, phone, middle, BAR_TOP, BAR_HALF_WIDTH,
-               BAR_HALF_HEIGHT, BAR_HALF_HEIGHT, BAR_HEIGHT);
+    draw_back_shadow(batch, camera, middle, BAR_TOP, 0, BAR_HALF_WIDTH - 0.4f,
+                     BAR_HALF_HEIGHT - 0.2f, BAR_HALF_HEIGHT - 0.2f, 0.36f);
+    draw_slab(batch, camera, &bar);
+    draw_back_surface(batch, camera,
+                      camera->skin ? camera->skin : phone->back_texture, middle,
+                      BAR_TOP, BAR_HEIGHT, BAR_HALF_WIDTH, BAR_HALF_HEIGHT,
+                      BAR_HALF_HEIGHT, 2, BAR_CHAMFER, 1, 0);
 
-    // the dark glass over the lenses
+    // the black glass over the lenses, in its polished rim
     draw_back_decal(batch, camera, GLASS_LEFT, BAR_TOP, BAR_HEIGHT + 0.01f,
-                    23.f, 8.6f, &camera->model->ring);
+                    GLASS_HALF_WIDTH + 0.2f, GLASS_HALF_HEIGHT + 0.2f,
+                    &model->pale);
     draw_back_decal(batch, camera, GLASS_LEFT, BAR_TOP, BAR_HEIGHT + 0.02f,
-                    22.3f, 7.9f, &DARK);
+                    GLASS_HALF_WIDTH, GLASS_HALF_HEIGHT, &BLACK);
+    for (int i = 0; i < SC_PHONE3D_LENS_TILES; ++i) {
+        draw_back_circle(batch, camera, phone->lens_texture, i,
+                         SC_PHONE3D_LENS_TILES, lenses[i], BAR_TOP,
+                         BAR_HEIGHT + 0.03f, extents[i]);
+        struct vec3 n = to_world(camera, vec3(0, 0, -1));
+        float theta = -0.72f * PI + 2.2f * (n.x + n.y);
+        draw_glint_arc(batch, camera,
+                       back_point(model, lenses[i], BAR_TOP, BAR_HEIGHT + 0.03f),
+                       0.8f * extents[i], theta, 0.55f * PI,
+                       0.20f * camera->shine);
+    }
 
-    draw_flush_lens(batch, camera, phone, 14.f, BAR_TOP, BAR_HEIGHT, 5.6f);
-    draw_flush_lens(batch, camera, phone, 28.5f, BAR_TOP, BAR_HEIGHT, 5.6f);
-    draw_flush_lens(batch, camera, phone, 43.f, BAR_TOP, BAR_HEIGHT, 5.6f);
+    // a microphone and the laser autofocus
+    draw_back_decal(batch, camera, 18.9f, 30.3f, BAR_HEIGHT + 0.03f, 0.32f,
+                    0.32f, &HOLE);
+    draw_back_decal(batch, camera, 48.4f, BAR_TOP, BAR_HEIGHT + 0.03f, 0.5f,
+                    0.5f, &DARK);
 
     // the flash and the temperature sensor
-    draw_back_circle(batch, camera, phone->flash_texture, 58.f, BAR_TOP - 3.8f,
-                     BAR_HEIGHT + 0.02f, 2.5f);
-    draw_back_decal(batch, camera, 58.f, BAR_TOP + 4.f, BAR_HEIGHT + 0.02f,
-                    2.2f, 2.2f, &SENSOR);
+    draw_back_circle(batch, camera, phone->flash_texture, 0, 1, 59.2f,
+                     BAR_TOP - 4.4f, BAR_HEIGHT + 0.02f, 2.95f);
+    draw_back_decal(batch, camera, 59.2f, BAR_TOP + 4.4f, BAR_HEIGHT + 0.02f,
+                    2.95f, 2.95f, &DARK);
 }
 
-#define PLATEAU_TOP 25.f
-#define PLATEAU_HALF_HEIGHT 21.f
-#define PLATEAU_RADIUS 12.f
-#define PLATEAU_HEIGHT 2.6f
+#define PLATEAU_HEIGHT 2.55f
+#define PLATEAU_CHAMFER 0.12f
+#define PLATEAU_LENS_RADIUS 8.14f
+#define PLATEAU_LENS_HEIGHT 1.88f
+
+// The sides of the camera plateau of the iPhone, from its flat top down to the
+// back, which they meet with a wide curve: they are not convex, but a ring never
+// hides the ones closer to the viewer
+struct slope {
+    float offset; // from the outline of the flat top
+    float offset_below; // the same, on its lower side
+    float height; // above the back
+    float angle; // of the normal, in degrees, 90 being the one of the back
+};
+
+#define SLOPES 9
+#define SLOPE_WALL 2 // the antenna goes all around, between this ring and the next
+static const struct slope PLATEAU_SLOPES[SLOPES] = {
+    {-PLATEAU_CHAMFER, 0.00f, 2.55f, 66},
+    {0.02f, 0.14f, 2.50f, 58},
+    {0.12f, 0.26f, 2.42f, 36},
+    {0.92f, 1.05f, 1.25f, 44},
+    {1.10f, 1.25f, 1.05f, 50},
+    {1.45f, 1.75f, 0.72f, 61},
+    {1.95f, 2.60f, 0.38f, 70},
+    {2.45f, 3.70f, 0.14f, 76},
+    {3.05f, 4.90f, 0.00f, 76},
+};
+
+static void
+get_slope_vertex(const struct camera *camera, int ring, int i, bool wall,
+                 struct mesh_vertex *out) {
+    const struct slope *slope = &PLATEAU_SLOPES[ring];
+    float x, y, nx, ny;
+    get_outline_point(SC_PHONE3D_PLATEAU_HALF_WIDTH,
+                      SC_PHONE3D_PLATEAU_HALF_HEIGHT, SC_PHONE3D_PLATEAU_RADIUS,
+                      camera->model->corner_power, -slope->offset, i, &x, &y,
+                      &nx, &ny);
+    y += fmaxf(0, ny) * (slope->offset_below - slope->offset);
+
+    // the slopes end in the rounded edges of the frame, or flat on the back below
+    float flat = ring + 2 >= SLOPES ? fmaxf(0, ny) : 0;
+    float angle = (slope->angle + flat * (90 - slope->angle)) * PI / 180;
+    memset(out, 0, sizeof(*out));
+    out->position = add(back_point(camera->model, SC_PHONE3D_PLATEAU_LEFT,
+                                   SC_PHONE3D_PLATEAU_TOP, slope->height),
+                        vec3(-x, y, 0));
+    out->normal = vec3(-nx * cosf(angle), ny * cosf(angle), -sinf(angle));
+    out->material = &camera->model->frame;
+    out->tint = 1;
+    if (wall) {
+        // in the shade of the plateau on the sides away from the light
+        struct vec3 n = to_world(camera, vec3(-nx, ny, 0));
+        out->normal = vec3(0, 0, -1);
+        out->material = &camera->model->antenna;
+        out->tint = 1.28f - 0.90f * smoothstep(-0.6f, 0.75f,
+                                               0.95f * n.x + 0.62f * n.y);
+    }
+}
+
+static void
+draw_plateau_sides(struct batch *batch, const struct camera *camera,
+                   bool back_visible) {
+    for (int k = 0; k + 1 < SLOPES; ++k) {
+        // from the back to the top if it is seen from the back
+        int ring = back_visible ? SLOPES - 2 - k : k;
+        for (int i = 0; i < OUTLINE_POINTS; ++i) {
+            int j = (i + 1) % OUTLINE_POINTS;
+            bool wall = ring == SLOPE_WALL;
+            struct mesh_vertex a, b, c, d;
+            get_slope_vertex(camera, ring, i, wall, &a);
+            get_slope_vertex(camera, ring, j, wall, &b);
+            get_slope_vertex(camera, ring + 1, j, wall, &c);
+            get_slope_vertex(camera, ring + 1, i, wall, &d);
+            draw_quad(batch, camera, &a, &b, &c, &d);
+        }
+    }
+
+    // the antenna, from the wall to the edges of the phone
+    for (int side = -1; !camera->skin && side <= 1; side += 2) {
+        for (int k = SLOPES - 2; k > SLOPE_WALL; --k) {
+            struct mesh_vertex v[4];
+            for (int m = 0; m < 4; ++m) {
+                const struct slope *slope = &PLATEAU_SLOPES[k + (m == 1 || m == 2)];
+                float angle = slope->angle * PI / 180;
+                float x = SC_PHONE3D_PLATEAU_LEFT
+                        - side * (SC_PHONE3D_PLATEAU_HALF_WIDTH + slope->offset);
+                memset(&v[m], 0, sizeof(v[m]));
+                v[m].position = back_point(camera->model, x,
+                                           IPHONE_ANTENNA + (m < 2 ? -0.7f
+                                                                   : 0.7f),
+                                           slope->height + 0.03f);
+                v[m].normal = vec3(side * cosf(angle), 0, -sinf(angle));
+                v[m].material = &camera->model->antenna;
+                v[m].tint = 1;
+            }
+            draw_quad(batch, camera, &v[0], &v[1], &v[2], &v[3]);
+        }
+    }
+}
 
 // the camera plateau of the iPhone, with its three lenses
 static void
 draw_iphone_cameras(struct batch *batch, const struct camera *camera,
                     const struct sc_phone3d *phone, bool back_visible) {
     static const float lenses[3][2] = {
-        {15.f, 15.5f}, {15.f, 34.5f}, {32.5f, 25.f},
+        {14.37f, 14.37f}, {14.37f, 33.61f}, {32.36f, 23.99f},
     };
-    float middle = camera->model->half_width;
-    float hw = middle - 1.6f;
-
-    struct slab plateau = get_back_part(camera->model, middle, PLATEAU_TOP, 0,
-                                        hw, PLATEAU_HALF_HEIGHT,
-                                        PLATEAU_RADIUS, PLATEAU_HEIGHT, 0.8f,
-                                        &camera->model->ring);
+    const float sensors = 58.03f;
 
     if (back_visible) {
-        draw_back_shadow(batch, camera, middle, PLATEAU_TOP, hw,
-                         PLATEAU_HALF_HEIGHT, PLATEAU_RADIUS);
-        draw_plate(batch, camera, phone, middle, PLATEAU_TOP, hw,
-                   PLATEAU_HALF_HEIGHT, PLATEAU_RADIUS, PLATEAU_HEIGHT);
+        draw_plateau_sides(batch, camera, true);
+        draw_back_surface(batch, camera,
+                          camera->skin ? camera->skin : phone->back_texture,
+                          SC_PHONE3D_PLATEAU_LEFT, SC_PHONE3D_PLATEAU_TOP,
+                          PLATEAU_HEIGHT, SC_PHONE3D_PLATEAU_HALF_WIDTH,
+                          SC_PHONE3D_PLATEAU_HALF_HEIGHT,
+                          SC_PHONE3D_PLATEAU_RADIUS,
+                          camera->model->corner_power, PLATEAU_CHAMFER, 1, 0);
 
         // the flash, the LiDAR scanner and a microphone
         if (camera->skin) {
-            draw_back_cutout(batch, camera, 60.f, 15.f, PLATEAU_HEIGHT, 3.f);
-            draw_back_cutout(batch, camera, 60.f, 35.f, PLATEAU_HEIGHT, 3.f);
+            draw_back_cutout(batch, camera, sensors, 13.82f, PLATEAU_HEIGHT,
+                             3.4f);
+            draw_back_cutout(batch, camera, sensors, 34.16f, PLATEAU_HEIGHT,
+                             3.33f);
         }
-        draw_back_circle(batch, camera, phone->flash_texture, 60.f, 15.f,
-                         PLATEAU_HEIGHT + 0.03f, 3.f);
-        draw_back_decal(batch, camera, 60.f, 35.f, PLATEAU_HEIGHT + 0.03f, 3.f,
-                        3.f, &DARK);
-        draw_back_decal(batch, camera, 60.f, 25.f, PLATEAU_HEIGHT + 0.03f,
-                        0.7f, 0.7f, &HOLE);
+        draw_back_circle(batch, camera, phone->flash_texture, 0, 1, sensors,
+                         13.82f, PLATEAU_HEIGHT + 0.03f, 3.4f);
+        draw_back_decal(batch, camera, sensors + 0.05f, 34.21f,
+                        PLATEAU_HEIGHT + 0.02f, 3.36f, 3.36f,
+                        &camera->model->pale);
+        draw_back_decal(batch, camera, sensors, 34.16f, PLATEAU_HEIGHT + 0.03f,
+                        3.3f, 3.3f, &DARK);
+        draw_back_decal(batch, camera, sensors + 0.08f, 24.07f,
+                        PLATEAU_HEIGHT + 0.02f, 0.52f, 0.52f,
+                        &camera->model->pale);
+        draw_back_decal(batch, camera, sensors, 23.99f, PLATEAU_HEIGHT + 0.03f,
+                        0.5f, 0.5f, &camera->model->groove);
+        draw_back_decal(batch, camera, sensors, 23.99f, PLATEAU_HEIGHT + 0.04f,
+                        0.3f, 0.3f, &HOLE);
     }
 
     // from the farthest to the closest
@@ -1513,15 +1731,23 @@ draw_iphone_cameras(struct batch *batch, const struct camera *camera,
     }
     for (int i = 0; i < 3; ++i) {
         const float *at = lenses[order[i]];
-        if (back_visible && camera->skin) {
-            draw_back_cutout(batch, camera, at[0], at[1], PLATEAU_HEIGHT, 8.4f);
+        if (back_visible) {
+            draw_back_shadow(batch, camera, at[0], at[1], PLATEAU_HEIGHT,
+                             PLATEAU_LENS_RADIUS - 0.2f,
+                             PLATEAU_LENS_RADIUS - 0.2f,
+                             PLATEAU_LENS_RADIUS - 0.2f, 0.34f);
         }
-        draw_lens(batch, camera, phone, at[0], at[1], PLATEAU_HEIGHT, 8.4f,
-                  2.2f);
+        if (back_visible && camera->skin) {
+            draw_back_cutout(batch, camera, at[0], at[1], PLATEAU_HEIGHT,
+                             PLATEAU_LENS_RADIUS);
+        }
+        draw_lens(batch, camera, phone, order[i], at[0], at[1], PLATEAU_HEIGHT,
+                  PLATEAU_LENS_RADIUS, PLATEAU_LENS_HEIGHT, 7.05f,
+                  &camera->model->ring);
     }
 
     if (!back_visible) {
-        draw_slab(batch, camera, &plateau);
+        draw_plateau_sides(batch, camera, false);
     }
 }
 
@@ -1532,20 +1758,20 @@ draw_back(struct batch *batch, const struct camera *camera,
     const struct sc_phone3d_model *model = camera->model;
 
     if (back_visible) {
-        const float hw = model->half_width - BODY_CHAMFER;
-        const float hh = model->half_height - BODY_CHAMFER;
-        const float r = model->radius - BODY_CHAMFER;
+        const float hw = model->half_width;
+        const float hh = model->half_height;
+        const float inset = get_frame_profile(model)[0].inset;
         draw_back_surface(batch, camera,
                           camera->skin ? camera->skin : phone->back_texture,
-                          model->half_width, model->half_height, 0, hw, hh, r,
-                          1, 0);
+                          hw, hh, 0, hw, hh, model->radius, model->corner_power,
+                          inset, 1, 0);
 
         // a reflection moving with the rotation
         float sheen = 0.17f * camera->shine;
         if (sheen > 0.001f) {
             draw_back_surface(batch, camera, phone->back_reflection,
-                              model->half_width, model->half_height, 0, hw, hh,
-                              r, 1, sheen);
+                              hw, hh, 0, hw, hh, model->radius,
+                              model->corner_power, inset, 1, sheen);
         }
     }
 
@@ -1563,19 +1789,21 @@ draw_back(struct batch *batch, const struct camera *camera,
     }
 }
 
+#define KEY_INSET 0.3f // the keys start inside the frame
+
 // a key on a side, its position and length from the top edge
 static struct slab
 get_key(const struct sc_phone3d_model *model, int side, float top,
-        float length, float depth) {
+        float length, float width, float depth) {
     struct slab slab = {
-        .origin = {side * (model->half_width - 0.3f),
+        .origin = {side * (model->half_width - KEY_INSET),
                    top + length / 2 - model->half_height, 0},
         .ax = {0, 0, 1},
         .ay = {0, 1, 0},
         .az = {side, 0, 0},
-        .hw = 1.36f,
+        .hw = width / 2,
         .hh = length / 2,
-        .radius = 1.35f,
+        .radius = width / 2 - 0.01f,
         .depth = depth,
         .chamfer = 0.22f,
         .top = &model->button,
@@ -1597,7 +1825,8 @@ struct button_area {
 static int
 get_button_areas(const struct sc_phone3d_model *model,
                  struct button_area *areas) {
-    float depth = 2.4f;
+    const float width = 2.72f;
+    const float depth = 2.4f;
     int count = 0;
     for (int i = 0; i < model->key_count; ++i) {
         const struct sc_phone3d_key *key = &model->keys[i];
@@ -1609,16 +1838,18 @@ get_button_areas(const struct sc_phone3d_model *model,
             areas[count].part = SC_PHONE3D_VOLUME_UP;
             areas[count].side = key->side;
             areas[count++].slab =
-                get_key(model, key->side, key->top, half, depth);
+                get_key(model, key->side, key->top, half, width, depth);
             areas[count].part = SC_PHONE3D_VOLUME_DOWN;
             areas[count].side = key->side;
             areas[count++].slab =
-                get_key(model, key->side, key->top + half, half, depth);
+                get_key(model, key->side, key->top + half, half, width,
+                        depth);
         } else {
             areas[count].part = key->part;
             areas[count].side = key->side;
             areas[count++].slab =
-                get_key(model, key->side, key->top, key->length, depth);
+                get_key(model, key->side, key->top, key->length, width,
+                        depth);
         }
     }
     return count;
@@ -1633,9 +1864,9 @@ is_side_visible(const struct camera *camera, int side) {
 // the piece of skin laminated on a key, continuing the artwork
 static void
 draw_key_skin(struct batch *batch, const struct camera *camera, int side,
-              float top, float length, float depth) {
+              float top, float length, float width, float depth) {
     const struct sc_phone3d_model *model = camera->model;
-    float x = side * (model->half_width - 0.3f + depth + 0.01f);
+    float x = side * (model->half_width - KEY_INSET + depth + 0.01f);
     float y = top + length / 2 - model->half_height;
     if (!is_facing(camera, vec3(x, y, 0), vec3(side, 0, 0))) {
         return;
@@ -1643,18 +1874,19 @@ draw_key_skin(struct batch *batch, const struct camera *camera, int side,
 
     // length of the profile up to the flat part of the frame
     float flat = 0;
+    const struct ring *profile = get_frame_profile(model);
     for (int k = 1; k <= 7; ++k) {
-        flat += hypotf(FRAME_PROFILE[k].inset - FRAME_PROFILE[k - 1].inset,
-                       FRAME_PROFILE[k].height - FRAME_PROFILE[k - 1].height);
+        flat += hypotf(profile[k].inset - profile[k - 1].inset,
+                       profile[k].height - profile[k - 1].height);
     }
-    float edge = model->half_width - BODY_CHAMFER + flat
-               + (model->depth / 2 - FRAME_PROFILE[7].height);
+    float edge = model->half_width - profile[0].inset + flat
+               + (model->depth / 2 - profile[7].height);
 
     struct mesh_vertex rim[OUTLINE_POINTS];
     for (int i = 0; i < OUTLINE_POINTS; ++i) {
         float z, dy, nz, ny;
-        get_outline_point(1.14f, length / 2 - 0.22f, 1.13f, 0, i, &z, &dy, &nz,
-                          &ny);
+        get_outline_point(width / 2 - 0.22f, length / 2 - 0.22f,
+                          width / 2 - 0.23f, 2, 0, i, &z, &dy, &nz, &ny);
         struct mesh_vertex *v = &rim[i];
         v->position = vec3(x, y + dy, z);
         v->normal = vec3(side, 0, 0);
@@ -1678,6 +1910,23 @@ draw_key_skin(struct batch *batch, const struct camera *camera, int side,
     batch_set_texture(batch, NULL);
 }
 
+// a touch surface level with the frame, in a chamfered recess
+static void
+draw_flush_key(struct batch *batch, const struct camera *camera,
+               const struct sc_phone3d_key *key, struct vec3 center) {
+    static const float margins[] = {0.42f, 0.24f, 0.06f, -0.04f};
+    const struct sc_phone3d_model *model = camera->model;
+    const struct material *materials[] = {
+        &model->antenna, &model->pale, &HOLE, &model->button,
+    };
+    for (int i = 0; i < 4; ++i) {
+        float hw = key->width / 2 + margins[i];
+        draw_decal(batch, camera, center, vec3(0, 0, 1), vec3(0, 1, 0),
+                   vec3(key->side, 0, 0), hw, key->length / 2 + margins[i],
+                   hw - 0.01f, materials[i]);
+    }
+}
+
 // the keys of one side of the phone
 static void
 draw_keys(struct batch *batch, const struct camera *camera,
@@ -1698,20 +1947,27 @@ draw_keys(struct batch *batch, const struct camera *camera,
         struct vec3 normal = vec3(side, 0, 0);
         if (camera->skin) {
             draw_decal(batch, camera, center, vec3(0, 0, 1), vec3(0, 1, 0),
-                       normal, 1.72f, key->length / 2 + 0.36f, 1.7f,
-                       &model->frame);
+                       normal, key->width / 2 + 0.36f, key->length / 2 + 0.36f,
+                       key->width / 2 + 0.35f, &model->frame);
+        }
+        if (!key->protrusion) {
+            draw_flush_key(batch, camera, key, center);
+            continue;
         }
         draw_decal(batch, camera, center, vec3(0, 0, 1), vec3(0, 1, 0),
-                   normal, 1.52f, key->length / 2 + 0.16f, 1.51f, &camera->model->groove);
+                   normal, key->width / 2 + 0.16f, key->length / 2 + 0.16f,
+                   key->width / 2 + 0.15f, &model->groove);
 
         bool pressed = key->rocker ? volume_pressed
                      : key->part != SC_PHONE3D_BODY
                        && phone->pressed == key->part;
-        float depth = pressed ? 0.42f : 0.65f;
-        struct slab slab = get_key(model, side, key->top, key->length, depth);
+        float depth = KEY_INSET + key->protrusion - (pressed ? 0.23f : 0);
+        struct slab slab = get_key(model, side, key->top, key->length,
+                                   key->width, depth);
         draw_slab(batch, camera, &slab);
         if (camera->skin) {
-            draw_key_skin(batch, camera, side, key->top, key->length, depth);
+            draw_key_skin(batch, camera, side, key->top, key->length,
+                          key->width, depth);
         }
     }
 }
@@ -1720,13 +1976,13 @@ draw_keys(struct batch *batch, const struct camera *camera,
 static void
 draw_s_pen(struct batch *batch, const struct camera *camera) {
     struct slab cap = {
-        .origin = {-30.6f, camera->model->half_height - 0.95f, 0},
+        .origin = {-31.2f, camera->model->half_height - 0.95f, 0},
         .ax = {1, 0, 0},
         .ay = {0, 0, 1},
         .az = {0, 1, 0},
-        .hw = 3.4f,
-        .hh = 2.3f,
-        .radius = 2.25f,
+        .hw = 3.1f,
+        .hh = 2.25f,
+        .radius = 2.2f,
         .depth = 1.f,
         .chamfer = 0.3f,
         .top = &camera->model->button,
@@ -1736,85 +1992,168 @@ draw_s_pen(struct batch *batch, const struct camera *camera) {
     draw_slab(batch, camera, &cap);
 }
 
+enum edge {
+    EDGE_LEFT,
+    EDGE_RIGHT,
+    EDGE_TOP,
+    EDGE_BOTTOM,
+};
+
+// An antenna line across the frame, following its curves, at this position along
+// a straight part of the edge (in model coordinates)
+static void
+draw_antenna(struct batch *batch, const struct camera *camera, enum edge edge,
+             float position, float half_width) {
+    const struct sc_phone3d_model *model = camera->model;
+    const struct ring *profile = get_frame_profile(model);
+    // between the grooves around the glasses
+    int first = model->style == SC_PHONE3D_STYLE_IPHONE ? 0 : 4;
+    int last = 14;
+    const float lift = 0.02f;
+
+    for (int k = first; k < last; ++k) {
+        struct mesh_vertex v[4];
+        for (int i = 0; i < 4; ++i) {
+            const struct ring *r = &profile[k + (i == 1 || i == 2)];
+            float along = position + (i < 2 ? -half_width : half_width);
+            float angle = r->angle * PI / 180;
+            float out = lift * cosf(angle) - r->inset;
+            float z = r->height - model->depth / 2 + lift * sinf(angle);
+            memset(&v[i], 0, sizeof(v[i]));
+            if (edge == EDGE_LEFT || edge == EDGE_RIGHT) {
+                float side = edge == EDGE_RIGHT ? 1 : -1;
+                v[i].position =
+                    vec3(side * (model->half_width + out), along, z);
+                v[i].normal = vec3(side * cosf(angle), 0, sinf(angle));
+            } else {
+                float side = edge == EDGE_BOTTOM ? 1 : -1;
+                v[i].position =
+                    vec3(along, side * (model->half_height + out), z);
+                v[i].normal = vec3(0, side * cosf(angle), sinf(angle));
+            }
+            v[i].material = &model->antenna;
+            v[i].tint = r->tint;
+        }
+        draw_quad(batch, camera, &v[0], &v[1], &v[2], &v[3]);
+    }
+}
+
+// a tray level with the frame, and the hole to eject it
+static void
+draw_sim_tray(struct batch *batch, const struct camera *camera,
+              struct vec3 center, struct vec3 ax, struct vec3 ay,
+              struct vec3 normal, float half_length, float half_width,
+              float hole) {
+    const struct sc_phone3d_model *model = camera->model;
+    draw_decal(batch, camera, center, ax, ay, normal, half_length + 0.08f,
+               half_width + 0.08f, half_width + 0.07f, &model->groove);
+    draw_decal(batch, camera, center, ax, ay, normal, half_length - 0.05f,
+               half_width - 0.05f, half_width - 0.06f, &model->frame);
+    draw_decal(batch, camera, add(center, mul(ax, hole)), ax, ay, normal, 0.5f,
+               0.5f, 0.5f, &HOLE);
+}
+
 static void
 draw_body_details(struct batch *batch, const struct camera *camera) {
     const struct sc_phone3d_model *model = camera->model;
     const float hw = model->half_width;
     const float hh = model->half_height;
-    const float flat = model->depth / 2 - BODY_CHAMFER;
 
     struct vec3 x = vec3(1, 0, 0);
     struct vec3 y = vec3(0, 1, 0);
     struct vec3 z = vec3(0, 0, 1);
     struct vec3 up = vec3(0, -1, 0);
-    struct vec3 left = vec3(-1, 0, 0);
 
 #define BOTTOM(X, HW, HH, R, MAT) \
     draw_decal(batch, camera, vec3(X, hh, 0), x, z, y, HW, HH, R, MAT)
 #define TOP(X, HW, HH, R, MAT) \
     draw_decal(batch, camera, vec3(X, -hh, 0), x, z, up, HW, HH, R, MAT)
-
-    // earpiece, between the glass and the frame
-    draw_decal(batch, camera, vec3(0, -hh + 1.45f, model->depth / 2), x, y, z,
-               5.f, 0.28f, 0.28f, &camera->model->groove);
-
-    bool galaxy = model->style == SC_PHONE3D_STYLE_GALAXY;
-    if (camera->skin && galaxy) {
-        // the cutouts around the ports and the microphones
-        BOTTOM(-18, 6.0f, 1.15f, 1.15f, &model->frame);
-        BOTTOM(0, 5.6f, 2.45f, 2.45f, &model->frame);
-        BOTTOM(8.2f, 1.15f, 1.15f, 1.15f, &model->frame);
-        BOTTOM(18.3f, 8.5f, 2.05f, 2.05f, &model->frame);
-        BOTTOM(24.2f, 1.1f, 1.1f, 1.1f, &model->frame);
-        TOP(-9, 1.15f, 1.15f, 1.15f, &model->frame);
-        TOP(11, 1.15f, 1.15f, 1.15f, &model->frame);
+// the earpiece, between the front glass and the frame
+#define EARPIECE(TOP, HW, HH) \
+    draw_decal(batch, camera, vec3(0, TOP - hh, model->depth / 2), x, y, z, HW, \
+               HH, HH, &HOLE)
+#define ANTENNA(EDGE, POSITION, HALF_WIDTH) \
+    if (!camera->skin) { /* they are covered by a skin */ \
+        draw_antenna(batch, camera, EDGE, POSITION, HALF_WIDTH); \
     }
 
-    // antenna lines, covered by a skin
-    for (int i = -1; !camera->skin && i <= 1; i += 2) {
-        float height = i * (hh - 14.7f);
-        draw_decal(batch, camera, vec3(hw, height, 0), z, y, x, flat, 0.45f,
-                   0.05f, galaxy ? &camera->model->antenna : &camera->model->groove);
-        draw_decal(batch, camera, vec3(-hw, height, 0), z, y, left, flat,
-                   0.45f, 0.05f, galaxy ? &camera->model->antenna : &camera->model->groove);
-    }
-
-    if (galaxy) {
-        if (!camera->skin) {
-            BOTTOM(-25.2f, 0.35f, flat, 0.05f, &camera->model->antenna);
-            BOTTOM(27.6f, 0.35f, flat, 0.05f, &camera->model->antenna);
-            TOP(-24, 0.35f, flat, 0.05f, &camera->model->antenna);
-            TOP(24, 0.35f, flat, 0.05f, &camera->model->antenna);
+    if (model->style == SC_PHONE3D_STYLE_GALAXY) {
+        if (camera->skin) {
+            // the cutouts around the ports and the microphones
+            BOTTOM(-17.5f, 5.6f, 1.15f, 1.15f, &model->frame);
+            BOTTOM(0, 5.6f, 2.45f, 2.45f, &model->frame);
+            BOTTOM(7.7f, 1.1f, 1.1f, 1.1f, &model->frame);
+            BOTTOM(17.2f, 8.4f, 2.05f, 2.05f, &model->frame);
+            TOP(-9, 1.15f, 1.15f, 1.15f, &model->frame);
+            TOP(11, 1.15f, 1.15f, 1.15f, &model->frame);
         }
 
-        // speaker, USB-C, microphone and SIM tray
-        BOTTOM(-18, 5.5f, 0.7f, 0.7f, &HOLE);
-        BOTTOM(18.3f, 8.0f, 1.6f, 1.6f, &camera->model->groove);
-        BOTTOM(18.3f, 7.7f, 1.3f, 1.3f, &model->frame);
-        BOTTOM(8.2f, 0.65f, 0.65f, 0.65f, &HOLE);
-        BOTTOM(24.2f, 0.6f, 0.6f, 0.6f, &HOLE);
+        EARPIECE(1.25f, 5.f, 0.17f);
+        for (int side = 0; side < 2; ++side) {
+            enum edge edge = side ? EDGE_RIGHT : EDGE_LEFT;
+            ANTENNA(edge, 14.9f - hh, 0.5f);
+            ANTENNA(edge, hh - 14.2f, 0.5f);
+        }
+        ANTENNA(EDGE_TOP, -12.25f, 0.5f);
+        ANTENNA(EDGE_BOTTOM, -25.6f, 0.5f);
+        ANTENNA(EDGE_BOTTOM, 26.05f, 0.5f);
+
+        // speaker, microphone and SIM tray
+        BOTTOM(-17.5f, 5.1f, 0.65f, 0.65f, &HOLE);
+        BOTTOM(7.7f, 0.6f, 0.6f, 0.6f, &HOLE);
+        draw_sim_tray(batch, camera, vec3(17.2f, hh, 0), x, z, y, 7.6f, 1.35f,
+                      6.2f);
+        TOP(-9, 0.6f, 0.6f, 0.6f, &HOLE);
+        TOP(11, 0.6f, 0.6f, 0.6f, &HOLE);
     } else if (model->style == SC_PHONE3D_STYLE_PIXEL) {
-        // speaker and microphone grilles
-        BOTTOM(-17, 6.0f, 0.85f, 0.85f, &HOLE);
-        BOTTOM(17, 6.0f, 0.85f, 0.85f, &HOLE);
-    } else {
-        // speaker and microphone holes
-        for (int i = 0; i < 4; ++i) {
-            BOTTOM(-10 - 3.2f * i, 0.8f, 0.8f, 0.8f, &HOLE);
-            BOTTOM(10 + 3.2f * i, 0.8f, 0.8f, 0.8f, &HOLE);
+        EARPIECE(1.55f, 5.f, 0.2f);
+        for (int side = 0; side < 2; ++side) {
+            enum edge edge = side ? EDGE_RIGHT : EDGE_LEFT;
+            ANTENNA(edge, 24.6f - hh, 0.6f);
+            ANTENNA(edge, hh - 15.4f, 0.6f);
         }
-    }
-    BOTTOM(0, 4.9f, 1.9f, 1.9f, &camera->model->groove);
-    BOTTOM(0, 4.5f, 1.55f, 1.55f, &HOLE);
+        ANTENNA(EDGE_TOP, 0, 0.6f);
+        ANTENNA(EDGE_BOTTOM, 8.1f, 0.6f);
 
-    // microphones on the top side
-    TOP(-9, 0.65f, 0.65f, 0.65f, &HOLE);
-    TOP(11, 0.65f, 0.65f, 0.65f, &HOLE);
+        // the speaker and its twin, a microphone, and the SIM tray
+        BOTTOM(-17.7f, 5.6f, 0.85f, 0.85f, &HOLE);
+        BOTTOM(17.7f, 5.6f, 0.85f, 0.85f, &HOLE);
+        TOP(18.4f, 0.5f, 0.5f, 0.5f, &HOLE);
+        draw_sim_tray(batch, camera, vec3(-15.5f, -hh, 0), x, z, up, 7.6f, 1.35f,
+                      -6.2f);
+    } else {
+        EARPIECE(0.975f, 13.69f, 0.275f);
+        for (int side = 0; side < 2; ++side) {
+            enum edge edge = side ? EDGE_RIGHT : EDGE_LEFT;
+            ANTENNA(edge, IPHONE_ANTENNA - hh, 0.7f);
+            ANTENNA(edge, hh - IPHONE_ANTENNA, 0.7f);
+        }
+
+        // speaker and microphone holes, and the screws around the USB port
+        for (int i = 0; i < 5; ++i) {
+            BOTTOM(-20.525f + 2.255f * i, 0.53f, 0.53f, 0.53f, &HOLE);
+            BOTTOM(11.505f + 2.255f * i, 0.53f, 0.53f, 0.53f, &HOLE);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            BOTTOM(side * 6.925f, 0.80f, 0.80f, 0.80f, &model->groove);
+            BOTTOM(side * 6.925f, 0.70f, 0.70f, 0.70f, &model->pale);
+            BOTTOM(side * 6.925f, 0.32f, 0.32f, 0.32f, &HOLE);
+        }
+        draw_sim_tray(batch, camera, vec3(-hw, 114.19f - hh, 0), y, z,
+                      vec3(-1, 0, 0), 8.05f, 1.28f, -6.7f);
+    }
+
+    // the USB port, with its tongue
+    BOTTOM(0, 4.75f, 1.82f, 1.81f, &model->pale);
+    BOTTOM(0, 4.5f, 1.57f, 1.56f, &HOLE);
+    BOTTOM(0, 3.35f, 0.35f, 0.34f, &DARK);
 #undef BOTTOM
 #undef TOP
+#undef EARPIECE
+#undef ANTENNA
 }
 
-// the punch hole of the front camera
+// the punch hole of the front camera, or the Dynamic Island
 static void
 draw_front_camera(struct batch *batch, const struct camera *camera) {
     struct vec3 x = vec3(1, 0, 0);
@@ -1822,15 +2161,15 @@ draw_front_camera(struct batch *batch, const struct camera *camera) {
     struct vec3 z = vec3(0, 0, 1);
     const struct sc_phone3d_model *model = camera->model;
     struct vec3 center =
-        vec3(0, -model->display_height / 2 + 5.2f, model->depth / 2);
-    if (model->style == SC_PHONE3D_STYLE_IPHONE) {
-        // the Dynamic Island
-        draw_decal(batch, camera, center, x, y, z, 10.f, 2.9f, 2.9f, &HOLE);
-        center.x = 6.6f;
-    } else {
-        draw_decal(batch, camera, center, x, y, z, 2.f, 2.f, 2.f, &HOLE);
-    }
-    draw_decal(batch, camera, center, x, y, z, 1.1f, 1.1f, 1.1f, &LENS_CORE);
+        vec3(0, model->cutout_top - model->half_height, model->depth / 2);
+    float hw = model->cutout_half_width;
+    float hh = model->cutout_half_height;
+    draw_decal(batch, camera, center, x, y, z, hw, hh, hh, &HOLE);
+    // the camera is at the right end of the island
+    center.x = hw - hh;
+    float radius = 0.5f * fminf(hh, 2.25f);
+    draw_decal(batch, camera, center, x, y, z, radius, radius, radius,
+               &LENS_CORE);
 }
 
 // half of the width of the display at the height y, following its corners
@@ -1842,8 +2181,9 @@ get_display_half_width(const struct sc_phone3d_model *model, float y) {
     if (dy <= 0) {
         return hw;
     }
-    dy = fminf(dy, r);
-    return hw - r + sqrtf(r * r - dy * dy);
+    float power = model->corner_power;
+    float t = 1 - powf(fminf(1, dy / r), power);
+    return hw - r + r * powf(t, 1 / power);
 }
 
 // is the model point (x, y) of the front face on the displayed content?
@@ -2423,8 +2763,10 @@ draw_phone(struct sc_phone3d *phone, SDL_Renderer *renderer,
     if (!phone->back_texture) {
         phone->back_texture =
             sc_phone3d_skin_create_back(renderer, &phone->painted);
-        phone->lens_texture = sc_phone3d_skin_create_lens(renderer);
-        phone->flash_texture = sc_phone3d_skin_create_flash(renderer);
+        phone->lens_texture =
+            sc_phone3d_skin_create_lens(renderer, &phone->painted);
+        phone->flash_texture =
+            sc_phone3d_skin_create_flash(renderer, &phone->painted);
         phone->back_reflection =
             sc_phone3d_skin_create_reflection(renderer, false);
         phone->screen_reflection =

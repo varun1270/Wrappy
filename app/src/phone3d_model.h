@@ -27,15 +27,19 @@ enum sc_phone3d_style {
 
 struct sc_phone3d_material {
     float r, g, b;
+    // the strength of the highlight, or, for a metal, of the soft reflections of
+    // the lights along its curves (1 for a satin finish)
     float specular;
-    float shininess;
-    bool metal; // with the glints of the frame
+    float shininess; // not used for a metal
+    bool metal;
 };
 
 struct sc_phone3d_key {
     int side; // 1 for the right side, -1 for the left side
     float top; // from the top edge
     float length;
+    float width;
+    float protrusion; // 0 if it is flush with the frame
     // SC_PHONE3D_BODY if clicking it does nothing
     enum sc_phone3d_part part;
     bool rocker; // volume up on its upper half, volume down on the other one
@@ -63,9 +67,17 @@ struct sc_phone3d_model {
     float half_height;
     float depth;
     float radius; // of the body corners
+    // the exponent of the corners: 2 for circles, more for the corners whose
+    // curvature starts smoothly (superellipses)
+    float corner_power;
     float display_width;
     float display_height;
     float display_radius;
+    // the cutout of the front camera, its center being at this distance from
+    // the top edge of the body
+    float cutout_top;
+    float cutout_half_width;
+    float cutout_half_height;
     float protrusion; // the highest point of the cameras
     bool s_pen;
 
@@ -79,7 +91,9 @@ struct sc_phone3d_model {
     struct sc_phone3d_material groove;
     struct sc_phone3d_material pale;
 
-    // the back, from the top to the bottom
+    // The back, from the top to the bottom. Its gradient is diagonal: the color
+    // is the same after moving by 1 to the right and by back_slope to the top.
+    float back_slope;
     float back_colors[SC_PHONE3D_BACK_STOPS][3];
 
     int color_count;
@@ -107,5 +121,13 @@ sc_phone3d_color_find(const struct sc_phone3d_model *model, const char *id);
 void
 sc_phone3d_model_paint(struct sc_phone3d_model *painted,
                        const struct sc_phone3d_model *model, int color);
+
+// A component of a color (from 0 to 1) in another light: multiplied by diffuse,
+// then with white added
+//
+// Like on a photo, the bright tones are compressed: a color gets more saturated
+// in the shade, and whiter in the light. It is unchanged for (1, 0).
+float
+sc_phone3d_model_light(float color, float diffuse, float white);
 
 #endif
