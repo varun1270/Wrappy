@@ -128,6 +128,7 @@ else
             --enable-hwaccel=hevc_videotoolbox
             --enable-hwaccel=av1_videotoolbox
             --enable-hwaccel=vp9_videotoolbox
+            --enable-encoder=h264_videotoolbox
         )
     fi
 

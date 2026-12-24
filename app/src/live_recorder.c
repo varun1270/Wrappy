@@ -99,7 +99,7 @@ sc_live_recorder_video_packet_sink_push(struct sc_packet_sink *sink,
     sc_live_recorder_stream_track_config(&lr->video, packet);
 
     bool config = packet->pts == AV_NOPTS_VALUE;
-    if (lr->forwarding && !config) {
+    if (lr->forwarding && !lr->rendered && !config) {
         struct sc_packet_sink *out = &lr->recorder.video_packet_sink;
         if (!lr->key_frame_received && packet->flags & AV_PKT_FLAG_KEY) {
             lr->key_frame_received = true;
@@ -126,7 +126,7 @@ sc_live_recorder_video_packet_sink_push_session(struct sc_packet_sink *sink,
     AVCodecParameters *params = lr->video.params;
     int width = session->video.width;
     int height = session->video.height;
-    if (lr->forwarding
+    if (lr->forwarding && !lr->rendered
             && (params->width != width || params->height != height)) {
         // many players do not support a file with several sizes
         lr->forwarding = false;
@@ -155,6 +155,44 @@ sc_live_recorder_audio_packet_sink_close(struct sc_packet_sink *sink) {
     sc_live_recorder_stream_close(lr, &lr->audio);
 }
 
+// Estimate the difference between the clocks of the device and of the computer
+//
+// The packets which took the least time to come are the most accurate. The
+// estimation slowly increases, in case the clocks do not run at the same speed.
+static void
+sc_live_recorder_track_audio_clock(struct sc_live_recorder *lr, int64_t pts) {
+    sc_tick now = sc_tick_now();
+    sc_tick offset = now - SC_TICK_FROM_US(pts);
+    if (lr->audio_offset_at) {
+        sc_tick drift = (now - lr->audio_offset_at) / 5000;
+        offset = MIN(offset, lr->audio_offset + drift);
+    }
+    lr->audio_offset = offset;
+    lr->audio_offset_at = now;
+}
+
+// must be called with the mutex locked
+static void
+sc_live_recorder_forward_audio(struct sc_live_recorder *lr,
+                               const AVPacket *packet) {
+    struct sc_packet_sink *sink = &lr->recorder.audio_packet_sink;
+    if (!lr->rendered) {
+        sc_live_recorder_forward(lr, sink, packet);
+        return;
+    }
+
+    // use the same clock as the video
+    AVPacket *copy = av_packet_clone(packet);
+    if (!copy) {
+        LOG_OOM();
+        return;
+    }
+    copy->pts += SC_TICK_TO_US(lr->audio_offset);
+    copy->dts = copy->pts;
+    sc_live_recorder_forward(lr, sink, copy);
+    av_packet_free(&copy);
+}
+
 static enum sc_sink_result
 sc_live_recorder_audio_packet_sink_push(struct sc_packet_sink *sink,
                                         const AVPacket *packet) {
@@ -165,8 +203,11 @@ sc_live_recorder_audio_packet_sink_push(struct sc_packet_sink *sink,
 
     // the sound starts with the image
     bool config = packet->pts == AV_NOPTS_VALUE;
+    if (!config) {
+        sc_live_recorder_track_audio_clock(lr, packet->pts);
+    }
     if (lr->forwarding && lr->with_audio && lr->key_frame_received && !config) {
-        sc_live_recorder_forward(lr, &lr->recorder.audio_packet_sink, packet);
+        sc_live_recorder_forward_audio(lr, packet);
     }
     sc_mutex_unlock(&lr->mutex);
 
@@ -197,6 +238,9 @@ sc_live_recorder_init(struct sc_live_recorder *lr,
     lr->forwarding = false;
     lr->with_audio = false;
     lr->key_frame_received = false;
+    lr->rendered = false;
+    lr->audio_offset = 0;
+    lr->audio_offset_at = 0;
     lr->active = false;
 
     assert(cbs && cbs->on_ended);
@@ -232,9 +276,10 @@ sc_live_recorder_destroy(struct sc_live_recorder *lr) {
 
 // declare the streams, must be called with the mutex locked
 static bool
-sc_live_recorder_open_streams(struct sc_live_recorder *lr) {
+sc_live_recorder_open_streams(struct sc_live_recorder *lr,
+                              const AVCodecParameters *video_params) {
     struct sc_packet_sink *video = &lr->recorder.video_packet_sink;
-    if (!video->ops->open(video, lr->video.params, NULL)) {
+    if (!video->ops->open(video, video_params, NULL)) {
         return false;
     }
 
@@ -251,10 +296,14 @@ sc_live_recorder_open_streams(struct sc_live_recorder *lr) {
     return true;
 }
 
-bool
-sc_live_recorder_start(struct sc_live_recorder *lr, const char *filename,
-                       enum sc_record_format format, bool audio) {
+// params and config are NULL to record the video of the device
+static bool
+sc_live_recorder_start_video(struct sc_live_recorder *lr, const char *filename,
+                             enum sc_record_format format,
+                             const AVCodecParameters *params,
+                             const AVPacket *config, bool audio) {
     assert(!lr->active);
+    assert(!params == !config);
 
     sc_mutex_lock(&lr->mutex);
     if (!lr->video.params) {
@@ -279,7 +328,12 @@ sc_live_recorder_start(struct sc_live_recorder *lr, const char *filename,
 
     lr->active = true;
     lr->key_frame_received = false;
-    lr->forwarding = sc_live_recorder_open_streams(lr);
+    lr->rendered = params;
+    lr->forwarding =
+        sc_live_recorder_open_streams(lr, params ? params : lr->video.params);
+    if (lr->forwarding && config) {
+        sc_live_recorder_forward(lr, &lr->recorder.video_packet_sink, config);
+    }
     if (!lr->forwarding) {
         // on_ended() will be called with an error
         sc_recorder_stop(&lr->recorder);
@@ -290,6 +344,38 @@ sc_live_recorder_start(struct sc_live_recorder *lr, const char *filename,
 error_unlock:
     sc_mutex_unlock(&lr->mutex);
     return false;
+}
+
+bool
+sc_live_recorder_start(struct sc_live_recorder *lr, const char *filename,
+                       enum sc_record_format format, bool audio) {
+    return sc_live_recorder_start_video(lr, filename, format, NULL, NULL,
+                                        audio);
+}
+
+bool
+sc_live_recorder_start_rendered(struct sc_live_recorder *lr,
+                                const char *filename,
+                                enum sc_record_format format,
+                                const AVCodecParameters *params,
+                                const AVPacket *config, bool audio) {
+    assert(params && config);
+    return sc_live_recorder_start_video(lr, filename, format, params, config,
+                                        audio);
+}
+
+void
+sc_live_recorder_push_rendered(struct sc_live_recorder *lr,
+                               const AVPacket *packet) {
+    sc_mutex_lock(&lr->mutex);
+    if (lr->forwarding && lr->rendered) {
+        lr->key_frame_received |= packet->flags & AV_PKT_FLAG_KEY;
+        if (lr->key_frame_received) {
+            sc_live_recorder_forward(lr, &lr->recorder.video_packet_sink,
+                                     packet);
+        }
+    }
+    sc_mutex_unlock(&lr->mutex);
 }
 
 void

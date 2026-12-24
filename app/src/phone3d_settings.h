@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include "phone3d_model.h"
+#include "showcase.h"
 
 // The choices made from the menu or the buttons of the 3D phone, remembered from
 // one execution to the next, along with a library of skin images
@@ -40,6 +41,7 @@ struct sc_phone3d_settings {
     int skin; // index in skins, or -1 for none
     bool buttons; // show the buttons beside the phone
     bool toggles[SC_PHONE3D_TOGGLE_COUNT];
+    struct sc_showcase_config showcase;
     char *captures_dir; // NULL if there is nowhere to write to
 };
 

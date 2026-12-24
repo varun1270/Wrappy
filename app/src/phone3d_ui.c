@@ -32,6 +32,11 @@
 #define SHEET_PADDING 5.5f
 #define SLIDER_HEIGHT 9.f
 #define SLIDER_LABEL 12.f // width of the name, and of the angle
+#define PREVIEW_WIDTH 20.f
+#define OPTION_ROWS 4 // the last one being the backgrounds
+#define OPTION_ROW_HEIGHT 8.6f
+#define OPTION_HEIGHT 6.8f
+#define OPTION_GAP 1.2f
 
 // durations in milliseconds
 #define OPEN_DURATION 260
@@ -42,8 +47,8 @@
 #define TOAST_FADE 220
 
 // the view of the phone while trying things on
-#define SHOWCASE_YAW (PI - 0.42f)
-#define SHOWCASE_PITCH 0.05f
+#define TRY_ON_YAW (PI - 0.42f)
+#define TRY_ON_PITCH 0.05f
 
 // identifiers of what is under the pointer
 enum {
@@ -59,6 +64,9 @@ enum {
     HIT_TOAST,
     HIT_SLIDER = 70, // + enum slider
     HIT_VIEW = 80, // + index in VIEWS
+    HIT_OPTION = 85, // + index in OPTIONS
+    HIT_BACKGROUND = 93, // + index in sc_showcase_backgrounds
+    HIT_RECORD_SHOWCASE = 99,
     HIT_CARD = 100, // + card
 };
 
@@ -69,6 +77,7 @@ enum button {
     BUTTON_TILT,
     BUTTON_SCREENSHOT,
     BUTTON_RECORD,
+    BUTTON_SHOWCASE,
     BUTTON_BACK,
     BUTTON_HOME,
     BUTTON_APP_SWITCH,
@@ -84,12 +93,12 @@ static_assert(BUTTON_COUNT == SC_PHONE3D_DOCK_BUTTONS, "buttons");
 // the buttons are grouped in capsules
 #define GROUP_COUNT 4
 static const int BUTTON_GROUPS[BUTTON_COUNT] = {
-    0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3,
+    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3,
 };
 
 static const char *const BUTTON_LABELS[BUTTON_COUNT] = {
-    "Phones", "Skins", "Flip", "Tilt", "Screenshot", "Record", "Back", "Home",
-    "Recents", "Landscape", "Settings", "Full screen", "Close",
+    "Phones", "Skins", "Flip", "Tilt", "Screenshot", "Record", "Showcase",
+    "Back", "Home", "Recents", "Landscape", "Settings", "Full screen", "Close",
 };
 
 // the angles of the phone
@@ -117,6 +126,28 @@ static const struct {
     {"Right", 0.6f, 0.12f},
     {"Back", PI, 0},
 };
+
+// the choices of the showcase, in rows
+static const struct {
+    int row;
+    int column;
+    int columns; // in this row
+    enum sc_phone3d_action_type action;
+    int value;
+} OPTIONS[] = {
+    {0, 0, 3, SC_PHONE3D_ACTION_SHOWCASE_SHAPE, SC_SHOWCASE_SHAPE_TALL},
+    {0, 1, 3, SC_PHONE3D_ACTION_SHOWCASE_SHAPE, SC_SHOWCASE_SHAPE_SQUARE},
+    {0, 2, 3, SC_PHONE3D_ACTION_SHOWCASE_SHAPE, SC_SHOWCASE_SHAPE_WIDE},
+    {1, 0, 3, SC_PHONE3D_ACTION_SHOWCASE_MOTION, SC_SHOWCASE_MOTION_STILL},
+    {1, 1, 3, SC_PHONE3D_ACTION_SHOWCASE_MOTION, SC_SHOWCASE_MOTION_SWAY},
+    {1, 2, 3, SC_PHONE3D_ACTION_SHOWCASE_MOTION, SC_SHOWCASE_MOTION_SPIN},
+    {2, 0, 2, SC_PHONE3D_ACTION_SHOWCASE_TAPS, 1},
+    {2, 1, 2, SC_PHONE3D_ACTION_SHOWCASE_TAPS, 0},
+};
+
+static_assert(HIT_OPTION + ARRAY_LEN(OPTIONS) <= HIT_BACKGROUND, "options");
+static_assert(HIT_BACKGROUND + SC_SHOWCASE_BACKGROUND_COUNT
+                <= HIT_RECORD_SHOWCASE, "backgrounds");
 
 // A minimal stroke font: each glyph is a list of polylines, each point being
 // two digits, x from 0 to 4 and y from 0 (top) to 6
@@ -588,6 +619,15 @@ draw_icon(SDL_Renderer *renderer, enum button button, bool fullscreen, float x,
             fill_rect(renderer, r, 4 * u, color);
             break;
         }
+        case BUTTON_SHOWCASE: {
+            // a video
+            SDL_FRect r = {x - 9 * u, y - 7 * u, 18 * u, 14 * u};
+            stroke_rect(renderer, r, 3.5f * u, w, color, color);
+            LINE(-2, -3.2f, 3.4f, 0);
+            LINE(3.4f, 0, -2, 3.2f);
+            LINE(-2, 3.2f, -2, -3.2f);
+            break;
+        }
         case BUTTON_ROTATE: {
             // a phone upright, and lying behind
             SDL_FRect r = {x - 9 * u, y - 9 * u, 9 * u, 16 * u};
@@ -841,6 +881,9 @@ get_sheet_height(const struct sc_phone3d_ui *ui) {
         case SC_PHONE3D_PANEL_TILT:
             return ROWS_TOP + SLIDER_COUNT * SLIDER_HEIGHT + 2
                  + FOLDER_BUTTON_HEIGHT + SHEET_PADDING;
+        case SC_PHONE3D_PANEL_SHOWCASE:
+            return ROWS_TOP + OPTION_ROWS * OPTION_ROW_HEIGHT + 1.5f
+                 + FOLDER_BUTTON_HEIGHT + SHEET_PADDING;
         default:
             return SHEET_HEIGHT;
     }
@@ -983,6 +1026,75 @@ get_view_button(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet,
     return r;
 }
 
+// a choice of the showcase, on the right of the preview
+static SDL_FRect
+get_option(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet, int row,
+           int column, int columns) {
+    float u = ui->unit;
+    float left = SHEET_PADDING + PREVIEW_WIDTH + 3;
+    float width = sheet->w / u - left - SHEET_PADDING;
+    float w = (width - (columns - 1) * OPTION_GAP) / columns;
+    SDL_FRect r = {
+        .x = sheet->x + (left + column * (w + OPTION_GAP)) * u,
+        .y = sheet->y + (ROWS_TOP + row * OPTION_ROW_HEIGHT) * u,
+        .w = w * u,
+        .h = OPTION_HEIGHT * u,
+    };
+    return r;
+}
+
+static SDL_FRect
+get_background(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet,
+               int index) {
+    // a disc, in the last row
+    SDL_FRect r = get_option(ui, sheet, OPTION_ROWS - 1, index,
+                             SC_SHOWCASE_BACKGROUND_COUNT);
+    float d = fminf(fminf(r.w, r.h), 4.8f * ui->unit);
+    SDL_FRect disc = {r.x + (r.w - d) / 2, r.y + (r.h - d) / 2, d, d};
+    return disc;
+}
+
+static SDL_FRect
+get_record_showcase(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet) {
+    float u = ui->unit;
+    SDL_FRect r = {
+        .x = sheet->x + SHEET_PADDING * u,
+        .y = sheet->y + sheet->h - (SHEET_PADDING + FOLDER_BUTTON_HEIGHT) * u,
+        .w = sheet->w - 2 * SHEET_PADDING * u,
+        .h = FOLDER_BUTTON_HEIGHT * u,
+    };
+    return r;
+}
+
+static SDL_FRect
+get_preview(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet) {
+    float u = ui->unit;
+    struct sc_size size = sc_showcase_get_size(ui->settings->showcase.shape);
+    float w = PREVIEW_WIDTH * u;
+    float h = (OPTION_ROWS * OPTION_ROW_HEIGHT
+                - (OPTION_ROW_HEIGHT - OPTION_HEIGHT)) * u;
+    float scale = fminf(w / size.width, h / size.height);
+    SDL_FRect r = {
+        .w = size.width * scale,
+        .h = size.height * scale,
+    };
+    r.x = sheet->x + SHEET_PADDING * u + (w - r.w) / 2;
+    r.y = sheet->y + ROWS_TOP * u + (h - r.h) / 2;
+    return r;
+}
+
+struct sc_size
+sc_phone3d_ui_get_preview_size(const struct sc_phone3d_ui *ui) {
+    struct sc_size size = {0, 0};
+    if (ui->panel == SC_PHONE3D_PANEL_SHOWCASE && ui->unit) {
+        SDL_FRect sheet = get_sheet(ui);
+        SDL_FRect r = get_preview(ui, &sheet);
+        size.width = MAX(1, r.w);
+        size.height = MAX(1, r.h);
+    }
+    return size;
+}
+
 static const struct font TOAST_FONT = {2.0f, 2.2f, 0.9f}; // in millimeters
 
 // the message at the top of the phone (empty if there is none)
@@ -1082,6 +1194,26 @@ hit(const struct sc_phone3d_ui *ui, float x, float y) {
             if (contains(&r, x, y)) {
                 return HIT_VIEW + i;
             }
+        }
+    }
+
+    if (ui->panel == SC_PHONE3D_PANEL_SHOWCASE) {
+        for (int i = 0; i < (int) ARRAY_LEN(OPTIONS); ++i) {
+            SDL_FRect r = get_option(ui, &sheet, OPTIONS[i].row,
+                                     OPTIONS[i].column, OPTIONS[i].columns);
+            if (contains(&r, x, y)) {
+                return HIT_OPTION + i;
+            }
+        }
+        for (int i = 0; i < SC_SHOWCASE_BACKGROUND_COUNT; ++i) {
+            SDL_FRect r = get_background(ui, &sheet, i);
+            if (contains(&r, x, y)) {
+                return HIT_BACKGROUND + i;
+            }
+        }
+        SDL_FRect r = get_record_showcase(ui, &sheet);
+        if (contains(&r, x, y)) {
+            return HIT_RECORD_SHOWCASE;
         }
     }
 
@@ -1542,6 +1674,105 @@ render_settings(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
     }
 }
 
+static bool
+is_option_selected(const struct sc_phone3d_ui *ui, int index) {
+    const struct sc_showcase_config *config = &ui->settings->showcase;
+    int value = OPTIONS[index].value;
+    switch (OPTIONS[index].action) {
+        case SC_PHONE3D_ACTION_SHOWCASE_SHAPE:
+            return (int) config->shape == value;
+        case SC_PHONE3D_ACTION_SHOWCASE_MOTION:
+            return (int) config->motion == value;
+        default:
+            return config->taps == value;
+    }
+}
+
+static const char *
+get_option_label(int index) {
+    int value = OPTIONS[index].value;
+    switch (OPTIONS[index].action) {
+        case SC_PHONE3D_ACTION_SHOWCASE_SHAPE:
+            return sc_showcase_shape_names[value];
+        case SC_PHONE3D_ACTION_SHOWCASE_MOTION:
+            return sc_showcase_motion_names[value];
+        default:
+            return value ? "Taps" : "No taps";
+    }
+}
+
+// the preview and the choices of the showcase
+static void
+render_showcase(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
+                const SDL_FRect *sheet, float alpha) {
+    float u = ui->unit;
+
+    if (ui->showcase_preview) {
+        SDL_FRect r = get_preview(ui, sheet);
+        draw_shadow(renderer, r, 1.8f * u, 0.6f * u, 3 * u, 0.45f * alpha);
+        struct paint image = solid(rgba(1, 1, 1, alpha));
+        image.texture = ui->showcase_preview;
+        image.map = r;
+        image.uv = (SDL_FRect) {0, 0, 1, 1};
+        paint_rect(renderer, r, 1.8f * u, &image);
+        stroke_rect(renderer, r, 1.8f * u, fmaxf(1, 0.2f * u),
+                    rgba(1, 1, 1, 0.28f * alpha),
+                    rgba(1, 1, 1, 0.10f * alpha));
+    }
+
+    struct font font = {1.55f * u, 1.8f, 0.95f};
+    for (int i = 0; i < (int) ARRAY_LEN(OPTIONS); ++i) {
+        SDL_FRect r = get_option(ui, sheet, OPTIONS[i].row, OPTIONS[i].column,
+                                 OPTIONS[i].columns);
+        bool hovered = ui->hover == HIT_OPTION + i;
+        if (is_option_selected(ui, i)) {
+            struct paint fill = gradient(
+                fade(get_accent_shade(ui, -0.05f, 1), alpha),
+                fade(get_accent_shade(ui, 0.12f, 0.85f), alpha));
+            paint_rect(renderer, r, r.h / 2, &fill);
+        } else {
+            fill_rect(renderer, r, r.h / 2,
+                      rgba(1, 1, 1, (hovered ? 0.22f : 0.10f) * alpha));
+        }
+        const char *label = get_option_label(i);
+        float width = get_text_width(&font, label, strlen(label));
+        draw_text(renderer, &font, label, r.x + (r.w - width) / 2,
+                  r.y + r.h / 2, r.w, rgba(1, 1, 1, 0.95f * alpha));
+    }
+
+    for (int i = 0; i < SC_SHOWCASE_BACKGROUND_COUNT; ++i) {
+        const struct sc_showcase_background *background =
+            &sc_showcase_backgrounds[i];
+        SDL_FRect r = get_background(ui, sheet, i);
+        if (i == ui->settings->showcase.background) {
+            float ring = 0.9f * u;
+            SDL_FRect outer = {r.x - ring, r.y - ring, r.w + 2 * ring,
+                               r.h + 2 * ring};
+            stroke_rect(renderer, outer, outer.w / 2, 0.5f * u,
+                        fade(get_accent_shade(ui, -0.05f, 1), alpha),
+                        fade(get_accent_shade(ui, 0.12f, 1), alpha));
+        }
+        const float *top = background->top;
+        const float *bottom = background->bottom;
+        struct paint paint = gradient(rgba(top[0], top[1], top[2], alpha),
+                                      rgba(bottom[0], bottom[1], bottom[2],
+                                           alpha));
+        paint_rect(renderer, r, r.w / 2, &paint);
+        bool hovered = ui->hover == HIT_BACKGROUND + i;
+        stroke_rect(renderer, r, r.w / 2, fmaxf(1, 0.2f * u),
+                    rgba(1, 1, 1, (hovered ? 0.95f : 0.45f) * alpha),
+                    rgba(1, 1, 1, (hovered ? 0.95f : 0.15f) * alpha));
+    }
+
+    SDL_FRect r = get_record_showcase(ui, sheet);
+    bool hovered = ui->hover == HIT_RECORD_SHOWCASE;
+    fill_rect(renderer, r, r.h / 2,
+              rgba(0.95f, 0.27f, 0.33f, (hovered ? 1 : 0.85f) * alpha));
+    render_text_button(ui, renderer, r,
+                       ui->recording_since ? "Stop recording"
+                                           : "Record showcase", false, alpha);
+}
+
 static void
 render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
     float u = ui->unit;
@@ -1555,8 +1786,10 @@ render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
     // the category, then the name of what is tried on or chosen
     bool settings = ui->panel == SC_PHONE3D_PANEL_SETTINGS;
     bool tilt = ui->panel == SC_PHONE3D_PANEL_TILT;
+    bool showcase = ui->panel == SC_PHONE3D_PANEL_SHOWCASE;
     const char *category =
         settings ? "Capture and window"
+                 : showcase ? "Video of the phone"
                  : tilt ? "Angle of the phone"
                  : ui->panel == SC_PHONE3D_PANEL_MODELS ? "Phone and color"
                                                         : "Choose skin";
@@ -1575,9 +1808,15 @@ render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
         get_card_name(ui, named, name, sizeof(name));
         draw_text(renderer, &big, name, left, sheet.y + 10 * u, max_width,
                   rgba(1, 1, 1, 0.97f * open));
-    } else if (settings || tilt) {
-        draw_text(renderer, &big, settings ? "Settings" : "Tilt", left, sheet.y + 10 * u,
-                  max_width, rgba(1, 1, 1, 0.97f * open));
+    } else if (settings || tilt || showcase) {
+        const char *title = settings ? "Settings"
+                                     : tilt ? "Tilt" : "Showcase";
+        if (ui->hover >= HIT_BACKGROUND && ui->hover < HIT_RECORD_SHOWCASE) {
+            int background = ui->hover - HIT_BACKGROUND;
+            title = sc_showcase_backgrounds[background].name;
+        }
+        draw_text(renderer, &big, title, left, sheet.y + 10 * u, max_width,
+                  rgba(1, 1, 1, 0.97f * open));
     }
 
     SDL_FRect close = get_close_button(ui, &sheet);
@@ -1611,6 +1850,8 @@ render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
         render_settings(ui, renderer, &sheet, open);
     } else if (tilt) {
         render_tilt(ui, renderer, &sheet, open);
+    } else if (showcase) {
+        render_showcase(ui, renderer, &sheet, open);
     }
 
     float max_scroll = get_max_scroll(ui);
@@ -1698,7 +1939,9 @@ render_dock(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
             || (i == BUTTON_SKINS && ui->panel == SC_PHONE3D_PANEL_SKINS)
             || (i == BUTTON_SETTINGS
                     && ui->panel == SC_PHONE3D_PANEL_SETTINGS)
-            || (i == BUTTON_TILT && ui->panel == SC_PHONE3D_PANEL_TILT);
+            || (i == BUTTON_TILT && ui->panel == SC_PHONE3D_PANEL_TILT)
+            || (i == BUTTON_SHOWCASE
+                    && ui->panel == SC_PHONE3D_PANEL_SHOWCASE);
         bool recording = i == BUTTON_RECORD && ui->recording_since;
         float cx = r.x + r.w / 2;
         float cy = r.y + r.h / 2;
@@ -1889,20 +2132,20 @@ turn_to(struct sc_phone3d_ui *ui, float yaw, float pitch) {
 
 // is it a panel to try things on, showing the back of the phone?
 static bool
-is_showcase(enum sc_phone3d_panel panel) {
+shows_back(enum sc_phone3d_panel panel) {
     return panel == SC_PHONE3D_PANEL_MODELS || panel == SC_PHONE3D_PANEL_SKINS;
 }
 
 static void
 open_panel(struct sc_phone3d_ui *ui, enum sc_phone3d_panel panel) {
-    if (!is_showcase(panel)) {
+    if (!shows_back(panel)) {
         // turn the phone back
         sc_phone3d_ui_close_panel(ui);
-    } else if (!is_showcase(ui->panel)) {
+    } else if (!shows_back(ui->panel)) {
         // the view to come back to
         ui->saved_yaw = ui->turning ? ui->to_yaw : ui->phone->yaw;
         ui->saved_pitch = ui->turning ? ui->to_pitch : ui->phone->pitch;
-        turn_to(ui, SHOWCASE_YAW, SHOWCASE_PITCH);
+        turn_to(ui, TRY_ON_YAW, TRY_ON_PITCH);
     }
     ui->panel = panel;
     ui->opened_at = SDL_GetTicks();
@@ -1922,18 +2165,18 @@ sc_phone3d_ui_close_panel(struct sc_phone3d_ui *ui) {
     if (ui->panel == SC_PHONE3D_PANEL_NONE) {
         return;
     }
-    bool showcase = is_showcase(ui->panel);
+    bool back = shows_back(ui->panel);
     ui->panel = SC_PHONE3D_PANEL_NONE;
     update_preview(ui);
-    if (!showcase) {
+    if (!back) {
         return;
     }
 
     // unless the phone has been rotated since, restore the view
     float yaw = ui->turning ? ui->to_yaw : ui->phone->yaw;
     float pitch = ui->turning ? ui->to_pitch : ui->phone->pitch;
-    if (fabsf(remainderf(yaw - SHOWCASE_YAW, 2 * PI)) < 0.01f
-            && fabsf(pitch - SHOWCASE_PITCH) < 0.01f) {
+    if (fabsf(remainderf(yaw - TRY_ON_YAW, 2 * PI)) < 0.01f
+            && fabsf(pitch - TRY_ON_PITCH) < 0.01f) {
         turn_to(ui, ui->saved_yaw, ui->saved_pitch);
     }
 }
@@ -1981,6 +2224,15 @@ sc_phone3d_ui_release(struct sc_phone3d_ui *ui, float x, float y) {
             action.type = SC_PHONE3D_ACTION_SELECT_SKIN;
             action.index = card - 1;
         }
+    } else if (pressed == HIT_RECORD_SHOWCASE) {
+        sc_phone3d_ui_close_panel(ui);
+        action.type = SC_PHONE3D_ACTION_TOGGLE_SHOWCASE;
+    } else if (pressed >= HIT_BACKGROUND) {
+        action.type = SC_PHONE3D_ACTION_SHOWCASE_BACKGROUND;
+        action.index = pressed - HIT_BACKGROUND;
+    } else if (pressed >= HIT_OPTION) {
+        action.type = OPTIONS[pressed - HIT_OPTION].action;
+        action.index = OPTIONS[pressed - HIT_OPTION].value;
     } else if (pressed >= HIT_VIEW) {
         int view = pressed - HIT_VIEW;
         turn_to(ui, VIEWS[view].yaw, VIEWS[view].pitch);
@@ -2018,6 +2270,9 @@ sc_phone3d_ui_release(struct sc_phone3d_ui *ui, float x, float y) {
                 break;
             case BUTTON_RECORD:
                 action.type = SC_PHONE3D_ACTION_TOGGLE_RECORDING;
+                break;
+            case BUTTON_SHOWCASE:
+                toggle_panel(ui, SC_PHONE3D_PANEL_SHOWCASE);
                 break;
             case BUTTON_ROTATE:
                 action.type = SC_PHONE3D_ACTION_ROTATE;
@@ -2108,6 +2363,10 @@ uint32_t
 sc_phone3d_ui_get_step_delay(const struct sc_phone3d_ui *ui) {
     if (sc_phone3d_ui_is_animating(ui)) {
         return 15;
+    }
+    if (ui->panel == SC_PHONE3D_PANEL_SHOWCASE
+            && ui->settings->showcase.motion != SC_SHOWCASE_MOTION_STILL) {
+        return 30; // the preview moves
     }
     // the duration changes every second, and the message will fade out
     return ui->recording_since || ui->toast_at ? 200 : 0;

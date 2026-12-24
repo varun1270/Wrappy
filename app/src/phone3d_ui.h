@@ -41,6 +41,11 @@ enum sc_phone3d_action_type {
     SC_PHONE3D_ACTION_OPEN_CAPTURES,
     SC_PHONE3D_ACTION_CHOOSE_CAPTURES,
     SC_PHONE3D_ACTION_ROTATE, // between portrait and landscape
+    SC_PHONE3D_ACTION_TOGGLE_SHOWCASE, // start or stop recording it
+    SC_PHONE3D_ACTION_SHOWCASE_SHAPE, // enum sc_showcase_shape
+    SC_PHONE3D_ACTION_SHOWCASE_MOTION, // enum sc_showcase_motion
+    SC_PHONE3D_ACTION_SHOWCASE_TAPS, // 1 to highlight them, 0 otherwise
+    SC_PHONE3D_ACTION_SHOWCASE_BACKGROUND, // index in sc_showcase_backgrounds
 };
 
 struct sc_phone3d_action {
@@ -60,9 +65,10 @@ enum sc_phone3d_panel {
     SC_PHONE3D_PANEL_SKINS,
     SC_PHONE3D_PANEL_SETTINGS,
     SC_PHONE3D_PANEL_TILT,
+    SC_PHONE3D_PANEL_SHOWCASE,
 };
 
-#define SC_PHONE3D_DOCK_BUTTONS 13
+#define SC_PHONE3D_DOCK_BUTTONS 14
 
 struct sc_phone3d_ui {
     const struct sc_phone3d_settings *settings;
@@ -101,6 +107,9 @@ struct sc_phone3d_ui {
 
     SDL_FColor accent;
 
+    // what the showcase looks like, owned by the caller
+    SDL_Texture *showcase_preview;
+
     // set by sc_phone3d_ui_prepare()
     struct sc_size viewport;
     float unit; // pixels per millimeter
@@ -136,6 +145,10 @@ sc_phone3d_ui_set_theme(struct sc_phone3d_ui *ui, const SDL_Surface *skin,
 void
 sc_phone3d_ui_prepare(struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
                       struct sc_size viewport, bool landscape);
+
+// The size of the preview of the showcase, or an empty size if it is not shown
+struct sc_size
+sc_phone3d_ui_get_preview_size(const struct sc_phone3d_ui *ui);
 
 // Draw over the phone (the overlay of struct sc_phone3d)
 void

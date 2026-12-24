@@ -14,6 +14,10 @@
 #include "util/log.h"
 #include "util/sdl.h"
 
+// drawing the phone twice (in the window and in the video) takes time, a
+// constant frame rate is better than a high one
+#define SHOWCASE_FPS 30
+
 #define DISPLAY_MARGINS 96
 
 #define DOWNCAST(SINK) container_of(SINK, struct sc_screen, frame_sink)
@@ -301,6 +305,12 @@ sc_screen_sync_phone3d(struct sc_screen *screen);
 static void
 sc_screen_schedule_phone3d_tick(struct sc_screen *screen);
 
+static void
+sc_screen_render_showcase_preview(struct sc_screen *screen);
+
+static void
+sc_screen_stop_showcase(struct sc_screen *screen);
+
 // draw the texture in the given rectangle, according to the orientation
 static void
 sc_screen_draw_content(struct sc_screen *screen, SDL_Texture *texture,
@@ -388,6 +398,7 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
         sc_phone3d_ui_prepare(&screen->phone_ui, renderer,
                               sc_screen_get_window_size(screen),
                               screen->phone.landscape);
+        sc_screen_render_showcase_preview(screen);
 
         struct sc_size frame_size;
         if (texture && !screen->is_icon_active) {
@@ -701,6 +712,11 @@ sc_screen_init_phone3d(struct sc_screen *screen,
     screen->live_record_path = NULL;
     screen->live_record_stopping = false;
     screen->rotate_timer = 0;
+    sc_showcase_init(&screen->showcase);
+    sc_showcase_init(&screen->showcase_preview);
+    memset(&screen->showcase_touch, 0, sizeof(screen->showcase_touch));
+    screen->showcase_recording = false;
+    SDL_SetAtomicInt(&screen->showcase_frame_requested, 0);
 
     sc_phone3d_ui_init(&screen->phone_ui, settings, &screen->phone, control);
     screen->phone_tick = 0;
@@ -1072,6 +1088,9 @@ sc_screen_destroy(struct sc_screen *screen) {
     }
     sc_texture_destroy(&screen->tex);
     if (screen->phone_3d) {
+        sc_screen_stop_showcase(screen);
+        sc_showcase_destroy(&screen->showcase);
+        sc_showcase_destroy(&screen->showcase_preview);
         sc_phone3d_menu_destroy(&screen->phone_menu);
         sc_phone3d_ui_destroy(&screen->phone_ui);
         sc_phone3d_settings_destroy(&screen->phone_settings);
@@ -1684,6 +1703,8 @@ sc_screen_toggle_recording(struct sc_screen *screen) {
     if (screen->live_record_path) {
         // SC_EVENT_LIVE_RECORDER_ENDED will be sent once the file is complete
         screen->live_record_stopping = true;
+        // encode the last images
+        sc_screen_stop_showcase(screen);
         sc_live_recorder_stop(lr);
         return;
     }
@@ -1721,6 +1742,9 @@ sc_screen_on_recording_ended(struct sc_screen *screen, bool success) {
     if (!screen->live_record_path) {
         return;
     }
+    // it has ended by itself if the showcase is still being encoded
+    bool showcase = screen->showcase_recording;
+    sc_screen_stop_showcase(screen);
     sc_live_recorder_finish(screen->live_recorder);
     if (!success) {
         SDL_PathInfo info;
@@ -1737,13 +1761,198 @@ sc_screen_on_recording_ended(struct sc_screen *screen, bool success) {
     sc_screen_set_recording(screen, false);
     sc_phone3d_ui_show_toast(&screen->phone_ui,
                              success ? "Recording saved" : "Recording failed");
-    if (success && !screen->live_record_stopping) {
+    if (success && !screen->live_record_stopping && !showcase) {
         // the device has been rotated, continue in another file
         sc_screen_toggle_recording(screen);
     }
     if (screen->window_shown) {
         sc_screen_render(screen, false);
     }
+}
+
+// render the showcase as the phone is currently displayed
+static bool
+sc_screen_render_showcase(struct sc_screen *screen,
+                          struct sc_showcase *showcase, struct sc_size size,
+                          uint64_t elapsed) {
+    SDL_Texture *texture = screen->is_icon_active
+                         ? screen->icon_tex
+                         : sc_texture_get(&screen->tex);
+    struct sc_size frame_size;
+    bool has_frame = texture && !screen->is_icon_active;
+    if (has_frame) {
+        frame_size = sc_texture_get_frame_size(&screen->tex);
+    }
+    return sc_showcase_render(showcase, screen->renderer, size,
+                              &screen->phone_settings.showcase,
+                              &screen->showcase_touch, SDL_GetTicks(), elapsed,
+                              &screen->phone, screen->content_size, texture,
+                              has_frame ? &frame_size : NULL,
+                              screen->orientation);
+}
+
+static void
+sc_screen_render_showcase_preview(struct sc_screen *screen) {
+    struct sc_size size = sc_phone3d_ui_get_preview_size(&screen->phone_ui);
+    if (!size.width) {
+        // free the textures as soon as they are not displayed anymore
+        sc_showcase_destroy(&screen->showcase_preview);
+        screen->phone_ui.showcase_preview = NULL;
+        return;
+    }
+
+    uint64_t since = screen->showcase_recording ? screen->showcase_since
+                                                : screen->phone_ui.opened_at;
+    bool ok = sc_screen_render_showcase(screen, &screen->showcase_preview, size,
+                                        SDL_GetTicks() - since);
+    screen->phone_ui.showcase_preview =
+        ok ? screen->showcase_preview.target : NULL;
+}
+
+// remember the touches, to highlight them
+static void
+sc_screen_track_showcase_touch(struct sc_screen *screen, float x, float y,
+                               bool down) {
+    struct sc_showcase_touch *touch = &screen->showcase_touch;
+    float density = sc_sdl_get_window_pixel_density(screen->window);
+    float u, v;
+    if (sc_phone3d_unproject(&screen->phone, x * density, y * density, &u,
+                             &v)) {
+        touch->u = CLAMP(u, 0, 1);
+        touch->v = CLAMP(v, 0, 1);
+    }
+    uint64_t now = SDL_GetTicks();
+    if (down && !touch->down) {
+        touch->down_at = now;
+    } else if (!down) {
+        touch->up_at = now;
+    }
+    touch->down = down;
+}
+
+static Uint64 SDLCALL
+sc_screen_on_showcase_timer(void *userdata, SDL_TimerID id, Uint64 interval) {
+    (void) id;
+    struct sc_screen *screen = userdata;
+    // if the main thread is late, do not make it worse
+    if (SDL_CompareAndSwapAtomicInt(&screen->showcase_frame_requested, 0, 1)
+            && !sc_push_event(SC_EVENT_SHOWCASE_FRAME)) {
+        SDL_SetAtomicInt(&screen->showcase_frame_requested, 0);
+    }
+    return interval;
+}
+
+static void
+sc_screen_on_showcase_packet(struct sc_video_encoder *encoder,
+                             const AVPacket *packet, void *userdata) {
+    (void) encoder;
+    struct sc_live_recorder *lr = userdata;
+    sc_live_recorder_push_rendered(lr, packet);
+}
+
+// add an image to the video
+static void
+sc_screen_record_showcase_frame(struct sc_screen *screen) {
+    if (!screen->showcase_recording
+            || !sc_video_encoder_is_ready(&screen->showcase_encoder)) {
+        return;
+    }
+
+    sc_tick pts = sc_tick_now();
+    if (!sc_screen_render_showcase(screen, &screen->showcase,
+                                   screen->showcase_size,
+                                   SDL_GetTicks() - screen->showcase_since)) {
+        return;
+    }
+
+    SDL_Renderer *renderer = screen->renderer;
+    SDL_Surface *image = NULL;
+    if (SDL_SetRenderTarget(renderer, screen->showcase.target)) {
+        image = SDL_RenderReadPixels(renderer, NULL);
+        SDL_SetRenderTarget(renderer, NULL);
+    }
+    if (!image) {
+        LOGW("Could not read the showcase: %s", SDL_GetError());
+        return;
+    }
+    sc_video_encoder_push(&screen->showcase_encoder, image, pts);
+}
+
+static void
+sc_screen_start_showcase(struct sc_screen *screen) {
+    struct sc_live_recorder *lr = screen->live_recorder;
+    const struct sc_phone3d_settings *settings = &screen->phone_settings;
+    struct sc_video_encoder *encoder = &screen->showcase_encoder;
+    enum sc_record_format format = screen->live_record_format;
+    assert(!screen->live_record_path && !screen->showcase_recording);
+
+    char *path = NULL;
+    AVCodecParameters *params = NULL;
+    if (!lr || !settings->captures_dir) {
+        goto error;
+    }
+
+    static const struct sc_video_encoder_callbacks cbs = {
+        .on_packet = sc_screen_on_showcase_packet,
+    };
+    struct sc_size size = sc_showcase_get_size(settings->showcase.shape);
+    if (!sc_video_encoder_init(encoder, size, SHOWCASE_FPS, &cbs, lr)) {
+        goto error;
+    }
+
+    path = sc_phone3d_capture_get_path(settings->captures_dir, "Showcase",
+                                       format == SC_RECORD_FORMAT_MP4 ? "mp4"
+                                                                      : "mkv");
+    params = avcodec_parameters_alloc();
+    if (!path || !params
+            || avcodec_parameters_from_context(params, encoder->ctx) < 0) {
+        goto error_destroy_encoder;
+    }
+    // provided by the config packet
+    av_freep(&params->extradata);
+    params->extradata_size = 0;
+
+    if (!sc_video_encoder_start(encoder)) {
+        goto error_destroy_encoder;
+    }
+    if (!sc_live_recorder_start_rendered(lr, path, format, params,
+                                         encoder->config,
+                                 settings->toggles[SC_PHONE3D_TOGGLE_SOUND])) {
+        sc_video_encoder_finish(encoder);
+        goto error_destroy_encoder;
+    }
+    avcodec_parameters_free(&params);
+
+    screen->live_record_path = path;
+    screen->live_record_stopping = false;
+    screen->showcase_recording = true;
+    screen->showcase_size = size;
+    screen->showcase_since = SDL_GetTicks();
+    screen->showcase_timer =
+        SDL_AddTimerNS(SDL_NS_PER_SECOND / SHOWCASE_FPS,
+                       sc_screen_on_showcase_timer, screen);
+    sc_screen_set_recording(screen, true);
+    return;
+
+error_destroy_encoder:
+    sc_video_encoder_destroy(encoder);
+error:
+    avcodec_parameters_free(&params);
+    free(path);
+    sc_phone3d_ui_show_toast(&screen->phone_ui, "Showcase failed");
+}
+
+// stop encoding (the file is completed by the recorder)
+static void
+sc_screen_stop_showcase(struct sc_screen *screen) {
+    if (!screen->showcase_recording) {
+        return;
+    }
+    SDL_RemoveTimer(screen->showcase_timer);
+    screen->showcase_recording = false;
+    sc_video_encoder_finish(&screen->showcase_encoder);
+    sc_video_encoder_destroy(&screen->showcase_encoder);
+    sc_showcase_destroy(&screen->showcase);
 }
 
 static Uint32 SDLCALL
@@ -1862,6 +2071,29 @@ sc_screen_run_phone3d_action(struct sc_screen *screen,
             break;
         case SC_PHONE3D_ACTION_TOGGLE_RECORDING:
             sc_screen_toggle_recording(screen);
+            break;
+        case SC_PHONE3D_ACTION_TOGGLE_SHOWCASE:
+            if (screen->live_record_path) {
+                sc_screen_toggle_recording(screen); // stop
+            } else {
+                sc_screen_start_showcase(screen);
+            }
+            break;
+        case SC_PHONE3D_ACTION_SHOWCASE_SHAPE:
+            settings->showcase.shape = action.index;
+            changed = true;
+            break;
+        case SC_PHONE3D_ACTION_SHOWCASE_MOTION:
+            settings->showcase.motion = action.index;
+            changed = true;
+            break;
+        case SC_PHONE3D_ACTION_SHOWCASE_TAPS:
+            settings->showcase.taps = action.index;
+            changed = true;
+            break;
+        case SC_PHONE3D_ACTION_SHOWCASE_BACKGROUND:
+            settings->showcase.background = action.index;
+            changed = true;
             break;
         case SC_PHONE3D_ACTION_TOGGLE:
             assert(action.index >= 0
@@ -2084,6 +2316,8 @@ sc_screen_handle_phone3d_event(struct sc_screen *screen,
 
             if (part == SC_PHONE3D_SCREEN) {
                 phone->drag = SC_PHONE3D_DRAG_SCREEN;
+                sc_screen_track_showcase_touch(screen, event->button.x,
+                                               event->button.y, true);
                 return false;
             }
 
@@ -2129,6 +2363,8 @@ sc_screen_handle_phone3d_event(struct sc_screen *screen,
                 case SC_PHONE3D_DRAG_BUTTON:
                     return true;
                 case SC_PHONE3D_DRAG_SCREEN:
+                    sc_screen_track_showcase_touch(screen, event->motion.x,
+                                                   event->motion.y, true);
                     return false;
                 default:
                     // do not hover the device from outside its screen
@@ -2152,6 +2388,10 @@ sc_screen_handle_phone3d_event(struct sc_screen *screen,
                 phone->pressed = SC_PHONE3D_OUTSIDE;
                 sc_screen_render(screen, false);
             } else if (drag != SC_PHONE3D_DRAG_MOVE) {
+                if (drag == SC_PHONE3D_DRAG_SCREEN) {
+                    sc_screen_track_showcase_touch(screen, event->button.x,
+                                                   event->button.y, false);
+                }
                 return false;
             }
             return true;
@@ -2272,6 +2512,11 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                                             : "This app stays in portrait");
                 sc_screen_render(screen, false);
             }
+            return true;
+        case SC_EVENT_SHOWCASE_FRAME:
+            assert(screen->phone_3d);
+            SDL_SetAtomicInt(&screen->showcase_frame_requested, 0);
+            sc_screen_record_showcase_frame(screen);
             return true;
         case SC_EVENT_LIVE_RECORDER_ENDED:
             assert(screen->phone_3d);

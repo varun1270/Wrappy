@@ -22,6 +22,7 @@ struct sc_phone3d_menu {
     SDL_TrayMenu *skins;
     SDL_TrayEntry *buttons;
     SDL_TrayEntry *record;
+    SDL_TrayEntry *showcase;
     SDL_TrayEntry *toggles[SC_PHONE3D_TOGGLE_COUNT]; // NULL if not available
 };
 

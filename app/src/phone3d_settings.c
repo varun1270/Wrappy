@@ -174,6 +174,47 @@ load_toggle(struct sc_phone3d_settings *settings, const char *id,
     }
 }
 
+// the index of a name, or -1
+static int
+find_name(const char *const *names, int count, const char *name) {
+    for (int i = 0; i < count; ++i) {
+        if (!strcmp(names[i], name)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// return false if this is not a setting of the showcase
+static bool
+load_showcase(struct sc_showcase_config *config, const char *id,
+              const char *value) {
+    if (!strcmp(id, "showcase-shape")) {
+        int shape = find_name(sc_showcase_shape_names, SC_SHOWCASE_SHAPE_COUNT,
+                              value);
+        if (shape >= 0) {
+            config->shape = shape;
+        }
+    } else if (!strcmp(id, "showcase-motion")) {
+        int motion = find_name(sc_showcase_motion_names,
+                               SC_SHOWCASE_MOTION_COUNT, value);
+        if (motion >= 0) {
+            config->motion = motion;
+        }
+    } else if (!strcmp(id, "showcase-background")) {
+        for (int i = 0; i < SC_SHOWCASE_BACKGROUND_COUNT; ++i) {
+            if (!strcmp(sc_showcase_backgrounds[i].id, value)) {
+                config->background = i;
+            }
+        }
+    } else if (!strcmp(id, "showcase-taps")) {
+        config->taps = strcmp(value, "0") != 0;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 static void
 load(struct sc_phone3d_settings *settings) {
     char *path = sc_file_build_path(settings->dir, SETTINGS_FILENAME);
@@ -216,7 +257,7 @@ load(struct sc_phone3d_settings *settings) {
             settings->buttons = strcmp(value, "0") != 0;
         } else if (!strcmp(line, "captures")) {
             sc_phone3d_settings_set_captures_dir(settings, value);
-        } else {
+        } else if (!load_showcase(&settings->showcase, line, value)) {
             load_toggle(settings, line, value);
         }
     }
@@ -239,6 +280,10 @@ sc_phone3d_settings_init(struct sc_phone3d_settings *settings) {
     settings->toggles[SC_PHONE3D_TOGGLE_SOUND] = true;
     settings->toggles[SC_PHONE3D_TOGGLE_ON_TOP] = false;
     settings->toggles[SC_PHONE3D_TOGGLE_SCREEN_OFF] = false;
+    settings->showcase.shape = SC_SHOWCASE_SHAPE_TALL;
+    settings->showcase.motion = SC_SHOWCASE_MOTION_SWAY;
+    settings->showcase.background = 0;
+    settings->showcase.taps = true;
     settings->captures_dir = NULL;
 
     init_captures_dir(settings);
@@ -291,6 +336,14 @@ sc_phone3d_settings_save(const struct sc_phone3d_settings *settings) {
             fprintf(file, "%s=%d\n", TOGGLE_IDS[i], settings->toggles[i]);
         }
     }
+    const struct sc_showcase_config *showcase = &settings->showcase;
+    fprintf(file, "showcase-shape=%s\n",
+            sc_showcase_shape_names[showcase->shape]);
+    fprintf(file, "showcase-motion=%s\n",
+            sc_showcase_motion_names[showcase->motion]);
+    fprintf(file, "showcase-background=%s\n",
+            sc_showcase_backgrounds[showcase->background].id);
+    fprintf(file, "showcase-taps=%d\n", showcase->taps);
     if (settings->captures_dir) {
         fprintf(file, "captures=%s\n", settings->captures_dir);
     }

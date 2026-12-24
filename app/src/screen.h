@@ -23,11 +23,13 @@
 #include "phone3d_menu.h"
 #include "phone3d_settings.h"
 #include "phone3d_ui.h"
+#include "showcase.h"
 #include "texture.h"
 #include "trait/key_processor.h"
 #include "trait/frame_sink.h"
 #include "trait/mouse_processor.h"
 #include "util/thread.h"
+#include "video_encoder.h"
 
 #ifdef __APPLE__
 # define SC_DISPLAY_FORCE_OPENGL_CORE_PROFILE
@@ -94,6 +96,15 @@ struct sc_screen {
     enum sc_record_format live_record_format;
     char *live_record_path; // the file being recorded, or NULL
     bool live_record_stopping; // the user asked to stop
+    struct sc_showcase showcase;
+    struct sc_showcase showcase_preview;
+    struct sc_showcase_touch showcase_touch;
+    bool showcase_recording; // the encoder is running
+    struct sc_video_encoder showcase_encoder;
+    struct sc_size showcase_size;
+    uint64_t showcase_since; // in milliseconds
+    SDL_TimerID showcase_timer;
+    SDL_AtomicInt showcase_frame_requested; // the event is in the queue
     SDL_TimerID rotate_timer; // waiting for the device to rotate, or 0
     bool rotate_from_landscape;
 

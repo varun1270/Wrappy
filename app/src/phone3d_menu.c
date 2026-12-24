@@ -163,6 +163,8 @@ sc_phone3d_menu_init(struct sc_phone3d_menu *menu,
     add_button(root, "Take screenshot", SC_PHONE3D_ACTION_SCREENSHOT);
     menu->record = add_entry(root, "Start recording", SDL_TRAYENTRY_BUTTON,
                              SC_PHONE3D_ACTION_TOGGLE_RECORDING, 0);
+    menu->showcase = add_entry(root, "Record showcase", SDL_TRAYENTRY_BUTTON,
+                               SC_PHONE3D_ACTION_TOGGLE_SHOWCASE, 0);
     add_button(root, "Open captures folder", SC_PHONE3D_ACTION_OPEN_CAPTURES);
     add_button(root, "Change captures folder\u2026",
                SC_PHONE3D_ACTION_CHOOSE_CAPTURES);
@@ -219,5 +221,9 @@ sc_phone3d_menu_set_recording(struct sc_phone3d_menu *menu, bool recording) {
     if (menu->tray && menu->record) {
         SDL_SetTrayEntryLabel(menu->record, recording ? "Stop recording"
                                                       : "Start recording");
+    }
+    if (menu->tray && menu->showcase) {
+        // only one recording at a time
+        SDL_SetTrayEntryEnabled(menu->showcase, !recording);
     }
 }

@@ -133,15 +133,31 @@ The phone, its color, the skin, the settings and whether the buttons are shown a
 remembered. Set
 `WRAPPY_PHONE3D_DIR` to store them (and the skins) in another directory.
 
-### Screenshots, recordings and settings
+### Screenshots and recordings
 
 The camera button saves a PNG image, and the record button starts and stops a
-video of the device screen (never of the 3D phone), showing its duration. To
+video of the device screen (without the 3D phone), showing its duration. To
 record from the command line, see [recording](recording.md). If the device is
 rotated meanwhile, the recording continues in another file.
 
 They are saved in the `Wrappy` folder of your pictures. A message confirms it:
 click it to open the folder.
+
+### Showcase
+
+The showcase button records a video of the whole 3D phone in front of a
+background, to present an app. Its sheet shows a preview, and the choices:
+
+ - the shape of the video: 9:16, 1:1 or 16:9;
+ - the motion of the phone: still, swaying or spinning (it is added to the angle
+   you give to the phone, which can still be rotated while recording);
+ - whether the clicks on the screen are highlighted;
+ - the background (the green one is to be replaced in a video editor).
+
+The video (H.264, 30 fps) is saved with the other captures. The record button
+stops it. It requires FFmpeg to be built with an H.264 encoder.
+
+### Settings
 
 The settings button opens a sheet of switches:
 

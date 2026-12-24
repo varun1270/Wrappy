@@ -9,6 +9,7 @@
 #include "recorder.h"
 #include "trait/packet_sink.h"
 #include "util/thread.h"
+#include "util/tick.h"
 
 // A recorder which can be started and stopped at any time while mirroring
 //
@@ -32,6 +33,12 @@ struct sc_live_recorder {
     bool forwarding; // the packets must be sent to the recorder
     bool with_audio; // the current recording has an audio stream
     bool key_frame_received; // since the start of the recording
+    // the video is not the one of the device, see
+    // sc_live_recorder_start_rendered()
+    bool rendered;
+    // from the clock of the device to the one of the computer
+    sc_tick audio_offset;
+    sc_tick audio_offset_at; // 0 if unknown
 
     // only accessed from the main thread
     bool active; // the recorder is initialized
@@ -64,6 +71,25 @@ sc_live_recorder_destroy(struct sc_live_recorder *lr);
 bool
 sc_live_recorder_start(struct sc_live_recorder *lr, const char *filename,
                        enum sc_record_format format, bool audio);
+
+// Start recording a video encoded by the caller instead of the one of the device
+//
+// The config packet contains what is necessary to decode the stream. The sound
+// is still the one of the device.
+bool
+sc_live_recorder_start_rendered(struct sc_live_recorder *lr,
+                                const char *filename,
+                                enum sc_record_format format,
+                                const AVCodecParameters *params,
+                                const AVPacket *config, bool audio);
+
+// Provide a packet of this video (from any thread)
+//
+// Its timestamp is given by the clock of the computer (sc_tick_now()), in
+// microseconds.
+void
+sc_live_recorder_push_rendered(struct sc_live_recorder *lr,
+                               const AVPacket *packet);
 
 // Request to complete the file (asynchronous)
 void
