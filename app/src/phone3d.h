@@ -36,6 +36,8 @@ struct sc_phone3d {
     void (*overlay)(void *userdata, SDL_Renderer *renderer);
     void *overlay_userdata;
 
+    float flash_light; // how much the flash is lit, from 0 to 1
+
     float yaw; // radians, around the vertical axis
     float pitch; // radians, around the horizontal axis
 
@@ -56,6 +58,7 @@ struct sc_phone3d {
     SDL_Texture *back_texture;
     SDL_Texture *camera_plate_texture;
     SDL_Texture *flash_texture;
+    SDL_Texture *flash_light_texture; // created once it is lit
     SDL_Texture *back_reflection;
     SDL_Texture *screen_reflection;
     // the phone is drawn there at twice the size, then scaled down, to smooth

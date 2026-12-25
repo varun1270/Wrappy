@@ -59,4 +59,11 @@ SDL_Texture *
 sc_phone3d_skin_create_flash(SDL_Renderer *renderer,
                              const struct sc_phone3d_model *model);
 
+// the width of the texture below, for a flash of width 1
+#define SC_PHONE3D_FLASH_LIGHT_RANGE 2.6f
+
+// The light of the flash: its lens, and what it lights around it
+SDL_Texture *
+sc_phone3d_skin_create_flash_light(SDL_Renderer *renderer);
+
 #endif

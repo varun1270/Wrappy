@@ -463,3 +463,28 @@ sc_phone3d_skin_create_flash(SDL_Renderer *renderer,
 
     return create_texture(renderer, pixels, FLASH_SIZE, FLASH_SIZE);
 }
+
+SDL_Texture *
+sc_phone3d_skin_create_flash_light(SDL_Renderer *renderer) {
+    uint8_t pixels[FLASH_SIZE * FLASH_SIZE * 4];
+
+    for (int py = 0; py < FLASH_SIZE; ++py) {
+        float y = 2 * (py + 0.5f) / FLASH_SIZE - 1;
+        for (int px = 0; px < FLASH_SIZE; ++px) {
+            float x = 2 * (px + 0.5f) / FLASH_SIZE - 1;
+            float d = hypotf(x, y);
+            float r = d * SC_PHONE3D_FLASH_LIGHT_RANGE; // 1 at its edge
+
+            // too bright to see the diode, a little warmer at the edge
+            struct rgb center = {255, 254, 248};
+            struct rgb edge = {255, 240, 204};
+            struct rgb color = mix(center, edge, smooth(0.5f, 1.1f, r));
+            float lens = 1 - smooth(0.86f, 1.06f, r);
+            float around = 0.6f * powf(fmaxf(0, 1 - d), 1.6f);
+            put_pixel(&pixels[(py * FLASH_SIZE + px) * 4], color,
+                      fmaxf(lens, around));
+        }
+    }
+
+    return create_texture(renderer, pixels, FLASH_SIZE, FLASH_SIZE);
+}
