@@ -226,9 +226,19 @@ final class SafeFiles {
         });
     }
 
+    interface Progress {
+        void onBytes(long copied);
+    }
+
     /** Copy exactly size bytes. */
     static void copy(InputStream in, OutputStream out, long size) throws IOException {
+        copy(in, out, size, null);
+    }
+
+    /** Copy exactly size bytes, optionally reporting cumulative bytes written. */
+    static void copy(InputStream in, OutputStream out, long size, Progress progress) throws IOException {
         byte[] buffer = new byte[1 << 16];
+        long done = 0;
         while (size > 0) {
             int count = in.read(buffer, 0, (int) Math.min(buffer.length, size));
             if (count < 0) {
@@ -236,6 +246,10 @@ final class SafeFiles {
             }
             out.write(buffer, 0, count);
             size -= count;
+            done += count;
+            if (progress != null) {
+                progress.onBytes(done);
+            }
         }
     }
 

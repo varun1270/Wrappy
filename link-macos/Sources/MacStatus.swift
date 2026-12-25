@@ -1,13 +1,33 @@
 import AudioToolbox
+import CoreMedia
 import Foundation
 import IOKit.ps
+import ScreenCaptureKit
 
-/// The battery, the volume and the display of this Mac, that a paired phone shows and controls.
-final class MacStatus {
+/// The battery, the volume, the display, and live audio/health pulses of this Mac, that a paired phone shows and controls.
+final class MacStatus: NSObject, SCStreamOutput, SCStreamDelegate {
     var onChange: () -> Void = {}
+    /// High-frequency ambient telemetry (audio level, playing state, CPU load, thermal state).
+    var onPulse: (JSON) -> Void = { _ in }
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var scheduled = false
     private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.changed() }
+
+    // Ambient pulse monitor (runs only while a phone is connected).
+    private var pulseTimer: Timer?
+    private var audioStream: SCStream?
+    private var audioQueue = DispatchQueue(label: "wrappy.mac.audio", qos: .utility)
+    private var audioLevel: Float = 0
+    private var audioPeakTime: TimeInterval = 0
+    private var lastAudioSent: Float = -1
+    private var lastPlayingSent = false
+    private var prevCPU: (active: UInt64, total: UInt64)?
+    private var lastCPU: Double = 0
+    private var lastThermal = 0
+    private var pulseTick = 0
+    private var active = false
+    private var streamStarting = false
+    private var lastAudioCheck: TimeInterval = 0
 
     private static func address(_ selector: AudioObjectPropertySelector,
                                 _ scope: AudioObjectPropertyScope = kAudioDevicePropertyScopeOutput)
@@ -59,9 +79,196 @@ final class MacStatus {
         }
     }
 
+    /// Start or pause live audio and CPU/thermal sampling so idle Macs use zero extra resources.
+    func setActive(_ on: Bool) {
+        guard active != on else { return }
+        active = on
+        if on {
+            prevCPU = Self.readCPUTicks()
+            lastCPU = 0
+            lastThermal = ProcessInfo.processInfo.thermalState.rawValue
+            startAudioTapIfAllowed()
+            pulseTick = 0
+            pulseTimer?.invalidate()
+            pulseTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+                self?.emitPulse()
+            }
+        } else {
+            pulseTimer?.invalidate()
+            pulseTimer = nil
+            stopAudioTap()
+            audioLevel = 0
+            lastAudioSent = -1
+            lastPlayingSent = false
+        }
+    }
+
+    private func emitPulse() {
+        pulseTick += 1
+        let now = ProcessInfo.processInfo.systemUptime
+        // Periodically try attaching the audio-only SCStream if permission was just granted.
+        if audioStream == nil, !streamStarting, now - lastAudioCheck > 8 {
+            lastAudioCheck = now
+            startAudioTapIfAllowed()
+        }
+        // Decay the captured RMS smoothly when audio pauses.
+        if now - audioPeakTime > 0.14 {
+            audioLevel *= 0.72
+            if audioLevel < 0.008 { audioLevel = 0 }
+        }
+        let playing = Self.isOutputRunning()
+        let thermal = ProcessInfo.processInfo.thermalState.rawValue
+        let refreshHealth = pulseTick % 18 == 1 || thermal != lastThermal
+        if refreshHealth {
+            lastCPU = sampleCPU()
+            lastThermal = thermal
+        }
+        let hasAudio = audioStream != nil
+        let levelOut = hasAudio ? audioLevel : 0
+        let audioChanged = abs(levelOut - lastAudioSent) > 0.015 || playing != lastPlayingSent
+        if refreshHealth || audioChanged || (levelOut > 0.02 && pulseTick % 2 == 0) {
+            lastAudioSent = levelOut
+            lastPlayingSent = playing
+            onPulse([
+                "type": "mac-pulse",
+                "audio": Double(levelOut),
+                "audioLive": hasAudio,
+                "audioPlaying": playing,
+                "cpu": lastCPU,
+                "thermal": lastThermal,
+            ])
+        }
+    }
+
+    private func startAudioTapIfAllowed() {
+        guard active, audioStream == nil, !streamStarting, CGPreflightScreenCaptureAccess() else { return }
+        streamStarting = true
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { [weak self] content, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                defer { self.streamStarting = false }
+                guard self.active, self.audioStream == nil, let display = content?.displays.first else { return }
+                let cfg = SCStreamConfiguration()
+                cfg.capturesAudio = true
+                cfg.excludesCurrentProcessAudio = true
+                cfg.sampleRate = 24000
+                cfg.channelCount = 1
+                // Minimal dummy video frame rate so this stream stays near-zero overhead.
+                cfg.width = 2
+                cfg.height = 2
+                cfg.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+                let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []),
+                                      configuration: cfg, delegate: self)
+                do {
+                    try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.audioQueue)
+                    self.audioStream = stream
+                    stream.startCapture { [weak self] error in
+                        if error != nil {
+                            DispatchQueue.main.async { self?.stopAudioTap() }
+                        }
+                    }
+                } catch {
+                    self.audioStream = nil
+                }
+            }
+        }
+    }
+
+    private func stopAudioTap() {
+        let old = audioStream
+        audioStream = nil
+        old?.stopCapture { _ in }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        DispatchQueue.main.async { [weak self] in
+            if self?.audioStream === stream {
+                self?.audioStream = nil
+            }
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio, sample.isValid,
+              let format = CMSampleBufferGetFormatDescription(sample),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+              asbd.mFormatID == kAudioFormatLinearPCM,
+              (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0,
+              asbd.mBitsPerChannel == 32,
+              let block = CMSampleBufferGetDataBuffer(sample) else { return }
+        var length = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil,
+                                          totalLengthOut: &length, dataPointerOut: &pointer) == kCMBlockBufferNoErr,
+              let pointer, length >= 4 else { return }
+        let count = length / 4
+        let floats = UnsafeRawPointer(pointer).bindMemory(to: Float.self, capacity: count)
+        var sum: Double = 0
+        // Stride by 2 for lightweight RMS estimation across 24 kHz mono buffers.
+        var samples = 0
+        var i = 0
+        while i < count {
+            let v = Double(floats[i])
+            if v.isFinite {
+                sum += v * v
+                samples += 1
+            }
+            i += 2
+        }
+        guard samples > 0 else { return }
+        let rms = sqrt(sum / Double(samples))
+        // Perceptual curve so quiet background music still breathes nicely while loud beats pop cleanly.
+        let level = Float(min(1, max(0, pow(rms * 3.8, 0.72))))
+        let now = ProcessInfo.processInfo.systemUptime
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.audioPeakTime = now
+            self.audioLevel = level > self.audioLevel
+                ? self.audioLevel + (level - self.audioLevel) * 0.65
+                : self.audioLevel + (level - self.audioLevel) * 0.22
+        }
+    }
+
+    private func sampleCPU() -> Double {
+        guard let current = Self.readCPUTicks() else { return lastCPU }
+        defer { prevCPU = current }
+        guard let prev = prevCPU, current.total > prev.total else { return lastCPU }
+        let dTotal = Double(current.total - prev.total)
+        let dActive = Double(current.active - prev.active)
+        return min(1, max(0, dActive / dTotal))
+    }
+
+    private static func readCPUTicks() -> (active: UInt64, total: UInt64)? {
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
+        var info = host_cpu_load_info_data_t()
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        let user = UInt64(info.cpu_ticks.0)
+        let sys = UInt64(info.cpu_ticks.1)
+        let idle = UInt64(info.cpu_ticks.2)
+        let nice = UInt64(info.cpu_ticks.3)
+        let active = user + sys + nice
+        return (active, active + idle)
+    }
+
+    private static func isOutputRunning() -> Bool {
+        var address = Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal)
+        return Self.get(Self.output(), &address, UInt32(0)) == 1
+    }
+
     /// The message for the phone. Without a battery or a volume (such as the one of an HDMI display), they are absent.
     var message: JSON {
-        var message: JSON = ["type": "mac-status", "muted": muted]
+        var message: JSON = [
+            "type": "mac-status",
+            "muted": muted,
+            "cpu": lastCPU,
+            "thermal": ProcessInfo.processInfo.thermalState.rawValue,
+            "audioPlaying": Self.isOutputRunning(),
+        ]
         if let volume { message["volume"] = Double(volume) }
         if let battery = Self.battery() {
             message["battery"] = battery.level

@@ -942,7 +942,7 @@ extension View {
     }
 }
 
-private extension Phone {
+extension Phone {
     var internetTitle: String {
         switch internet {
         case .off: "Use its internet"
@@ -1058,50 +1058,5 @@ struct PairingView: View {
         NSPasteboard.general.declareTypes([.string, .init("org.nspasteboard.ConcealedType")], owner: nil)
         NSPasteboard.general.setString(pairing.code, forType: .string)
         copied = true
-    }
-}
-
-// MARK: Menu bar
-
-struct MenuView: View {
-    @ObservedObject var model: Model
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        if let phone = model.phone {
-            Text(phone.connected ? "\(phone.saved.name), \(phone.battery.map { "\($0)%" } ?? "")"
-                 : "\(phone.saved.name) is not connected")
-            Divider()
-            Group {
-                Button(phone.mirroring ? "Close the phone window" : "Open the phone") {
-                    phone.mirroring ? phone.hideScreen() : phone.showScreen()
-                }
-                Button(phone.extending ? "Stop using it as a display" : "Use it as a display") {
-                    phone.extending ? phone.stopExtending() : phone.extend()
-                }
-                Picker("Text on its display", selection: Binding(get: { phone.displayText },
-                                                                 set: { phone.displayText = $0 })) {
-                    ForEach(DisplayText.allCases, id: \.self) { Text($0.title) }
-                }
-                if phone.hasCamera {
-                    Button(phone.camera.isOn ? "Stop using it as a webcam" : "Use it as a webcam") {
-                        phone.camera.isOn ? phone.camera.stop() : phone.camera.start()
-                    }
-                }
-                Button("Send files...") { model.chooseFiles(for: phone) }
-                Button(phone.ringing ? "Stop ringing" : "Make the phone ring") {
-                    phone.send(["type": "ring", "on": !phone.ringing])
-                }
-            }.disabled(!phone.connected)
-            if phone.connected ? phone.hasHotspot : phone.saved.hotspot != nil { // asked by Bluetooth if it is not connected
-                Button(phone.internetTitle) { phone.switchInternet() }
-            }
-            Divider()
-        }
-        Button("Open Wrappy Link") {
-            openWindow(id: "main")
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        Button("Quit") { NSApp.terminate(nil) }
     }
 }

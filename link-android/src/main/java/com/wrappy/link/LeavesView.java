@@ -97,6 +97,9 @@ final class LeavesView extends View implements SensorEventListener {
     private float press; // from 0 to 1
     private float ripple = 9; // since the last tap, in seconds
     private float level = 0.5f; // the volume opens them more
+    private float audioTarget; // live Mac audio amplitude (0..1)
+    private float audioSmooth;
+    private float macHeat; // Mac CPU/thermal intensity (0..1)
     private float restX = Float.NaN; // how the phone is held
     private float restY;
 
@@ -158,6 +161,15 @@ final class LeavesView extends View implements SensorEventListener {
     void setLevel(float level) {
         this.level = level;
         invalidate();
+    }
+
+    /** Subtle live reaction to Mac output audio level and CPU/thermal load. */
+    void setMacPulse(float audio, float heat) {
+        this.audioTarget = Math.max(0f, Math.min(1f, audio));
+        this.macHeat = Math.max(0f, Math.min(1f, heat));
+        if (audioTarget > 0.01f || macHeat > 0.05f) {
+            invalidate();
+        }
     }
 
     void bounce() {
@@ -264,14 +276,19 @@ final class LeavesView extends View implements SensorEventListener {
         since += elapsed;
         ripple += elapsed;
         press += ((touched ? 1 : 0) - press) * Math.min(1, elapsed * (touched ? 9 : 4));
+        audioSmooth += (audioTarget - audioSmooth) * Math.min(1, elapsed * (audioTarget > audioSmooth ? 12 : 4.5f));
+        audioTarget *= (float) Math.exp(-elapsed * 2.2f);
         touchX += (fingerX - touchX) * Math.min(1, elapsed * 14);
         touchY += (fingerY - touchY) * Math.min(1, elapsed * 14);
         boolean open = state == CONNECTED || state == RINGING;
         for (int i = 0; i < COUNT; ++i) {
             float amount;
             if (open) {
-                // one after the other, the front one first, then they breathe
-                amount = since < 0.24f * (COUNT - 1 - i) ? 0 : 0.72f + 0.42f * level + 0.1f * sin(t * 0.8f - 0.5f * i);
+                // one after the other, the front one first, then they breathe (+ live audio sway!)
+                float audioSway = audioSmooth * (0.14f + 0.06f * sin(t * 4.2f - 0.7f * i));
+                float heatBreath = macHeat * 0.035f * sin(t * 2.4f + 0.9f * i);
+                amount = since < 0.24f * (COUNT - 1 - i) ? 0
+                        : 0.72f + 0.42f * level + 0.1f * sin(t * 0.8f - 0.5f * i) + audioSway + heatBreath;
             } else {
                 amount = state == SEARCHING ? 0.34f + 0.34f * sin(t * 1.25f + 0.5f * i) : 0.1f + 0.1f * sin(t * 0.8f);
             }
@@ -418,11 +435,12 @@ final class LeavesView extends View implements SensorEventListener {
                 float along = (x - y) * 0.7071f;
                 float across = (x + y) * 0.7071f;
                 float far = Math.max(0, along);
-                float wave = sin(t * 1.15f + 0.9f * leaf - 3.1f * far);
-                float turn = sin(t * 0.75f + 1.1f * leaf - 1.6f * far);
+                float wave = sin(t * (1.15f + 0.65f * audioSmooth + 0.45f * macHeat) + 0.9f * leaf - 3.1f * far);
+                float turn = sin(t * (0.75f + 0.35f * audioSmooth) + 1.1f * leaf - 1.6f * far);
+                float ampBoost = 1f + audioSmooth * 0.55f + macHeat * 0.25f;
                 across = across * (1 - far * (0.075f + 0.075f * turn))
-                        + far * far * (0.060f * wave - 0.0016f * speed[leaf]) // late when it opens
-                        + across * across * far * 0.10f * wave; // its sides rise and fall
+                        + far * far * (0.060f * ampBoost * wave - 0.0016f * speed[leaf]) // late when it opens
+                        + across * across * far * 0.10f * ampBoost * wave; // its sides rise and fall
                 along += far * across * 0.07f * turn + far * far * 0.018f * wave;
                 mesh[k++] = (along + across) * 0.7071f * UNIT;
                 mesh[k++] = (across - along) * 0.7071f * UNIT;

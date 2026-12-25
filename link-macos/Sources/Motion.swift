@@ -126,8 +126,13 @@ final class PhonePresence: NSObject, ObservableObject, CBCentralManagerDelegate 
     }
 
     func allowBluetooth() {
-        guard tracksNearby, central == nil, CBCentralManager.authorization == .notDetermined else { return }
-        central = CBCentralManager(delegate: self, queue: .main)
+        guard tracksNearby, central == nil else { return }
+        switch CBCentralManager.authorization {
+        case .notDetermined, .allowedAlways:
+            central = CBCentralManager(delegate: self, queue: .main)
+        default:
+            nearby = .macUnavailable
+        }
     }
 
     func receivePose(_ message: JSON) {

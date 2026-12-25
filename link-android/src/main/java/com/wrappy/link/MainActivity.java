@@ -93,6 +93,8 @@ public final class MainActivity extends Activity {
     private Object back; // an OnBackInvokedCallback
     private PairingCode waiting; // the Mac being paired
     private final Runnable refresh = this::show;
+    private final Runnable refreshPulse = this::applyMacPulse;
+    private final Runnable refreshTransfer = this::applyTransfer;
     private final Runnable pairingTimeout = () -> {
         if (waiting != null) {
             waiting = null;
@@ -187,14 +189,20 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         LinkService.addListener(refresh);
+        LinkService.addPulseListener(refreshPulse);
+        LinkService.addTransferListener(refreshTransfer);
         leaves.resume();
         show();
+        applyMacPulse();
+        applyTransfer();
         LinkService.changed(); // a permission may have been given
     }
 
     @Override
     protected void onPause() {
         LinkService.removeListener(refresh);
+        LinkService.removePulseListener(refreshPulse);
+        LinkService.removeTransferListener(refreshTransfer);
         leaves.pause();
         super.onPause();
     }
@@ -454,13 +462,10 @@ public final class MainActivity extends Activity {
         return wrapHome(page);
     }
 
-    /** The battery floats above the leaves, the volume and the display of the Mac are below them. */
+    /** The battery floats above the leaves as a full-stage liquid canvas so slices fly freely. */
     private void addControls(FrameLayout stage) {
-        battery = new BatteryView(this, leaves);
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        corner.topMargin = dp(wide ? 44 : 2);
-        corner.setMarginEnd(0);
-        stage.addView(battery, corner);
+        battery = new BatteryView(this, leaves, wide);
+        stage.addView(battery, new FrameLayout.LayoutParams(-1, -1));
 
         controls = new LinearLayout(this);
         controls.setClipChildren(false);
@@ -502,16 +507,52 @@ public final class MainActivity extends Activity {
         if (level >= 0) {
             battery.set(level, mac.optBoolean("charging"), mac.optBoolean("batteryIsCharging"),
                     mac.optInt("batteryMinutes", -1));
+            if (mac.has("cpu") || mac.has("thermal")) {
+                float cpu = (float) mac.optDouble("cpu", 0);
+                int thermal = mac.optInt("thermal", 0);
+                float heat = BatteryView.healthHeat(cpu, thermal);
+                battery.setMacPulse(0f, false, 0f, heat, cpu, thermal);
+            }
         } else {
             battery.clear();
+            leaves.setMacPulse(0f, 0f);
         }
         if (value >= 0) {
             volume.set(value, mac.optBoolean("muted"));
             leaves.setLevel(value);
         }
         volume.setVisibility(value >= 0 || mac == null ? View.VISIBLE : View.INVISIBLE);
-        floatIn(battery, level >= 0, 500);
         floatIn(controls, mac != null, 260);
+    }
+
+    private void applyMacPulse() {
+        if (LinkService.connectedMacs().isEmpty() || LinkService.isRinging()) {
+            leaves.setMacPulse(0f, 0f);
+            battery.setMacPulse(0f, false, 0f, 0f, 0f, 0);
+            return;
+        }
+        JSONObject pulse = LinkService.macPulse();
+        if (pulse == null) {
+            return;
+        }
+        float audio = (float) pulse.optDouble("audio", 0);
+        boolean audioLive = pulse.optBoolean("audioLive", false);
+        boolean audioPlaying = pulse.optBoolean("audioPlaying", false);
+        float cpu = (float) pulse.optDouble("cpu", 0);
+        int thermal = pulse.optInt("thermal", 0);
+        float vol = 0.5f;
+        JSONObject status = LinkService.macStatus();
+        if (status != null) {
+            vol = status.optBoolean("muted") ? 0f : (float) status.optDouble("volume", 0.5);
+        }
+        float heat = BatteryView.healthHeat(cpu, thermal);
+        float effectiveAudio = audioLive ? audio : (audioPlaying ? Math.max(0.18f, vol * 0.55f) : 0f);
+        leaves.setMacPulse(effectiveAudio, heat);
+        battery.setMacPulse(audio, audioLive, audioPlaying ? vol : -1f, heat, cpu, thermal);
+    }
+
+    private void applyTransfer() {
+        battery.setTransfer(LinkService.transferSnapshot());
     }
 
     /** It comes from below when the leaves open, and goes away with the connection. */
@@ -538,6 +579,10 @@ public final class MainActivity extends Activity {
     private final int[] place = new int[2];
 
     private boolean touchLeaves(View view, MotionEvent event) {
+        if (battery != null && battery.handleStageTouch(event)) {
+            view.getParent().requestDisallowInterceptTouchEvent(true);
+            return true;
+        }
         float moved = (event.getX() - touchX) / dp(170);
         view.getLocationInWindow(place);
         float x = place[0] + event.getX();

@@ -71,7 +71,47 @@ public final class LinkService extends Service {
 
     private static volatile LinkService active;
     private static final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private static final List<Runnable> pulseListeners = new CopyOnWriteArrayList<>();
+    private static final List<Runnable> transferListeners = new CopyOnWriteArrayList<>();
+    private static volatile TransferSnapshot transferSnapshot;
     private static final AtomicLong ids = new AtomicLong();
+    private static final AtomicLong transferIds = new AtomicLong();
+
+    /** Snapshot of the active or recently finished file transfer for live UI progress. */
+    static final class TransferSnapshot {
+        final long id;
+        final String name;
+        final boolean sending;
+        final long doneBytes;
+        final long totalBytes; // -1 if unknown
+        final long bytesPerSec;
+        final boolean finished;
+        final boolean failed;
+        final long updatedMs;
+
+        TransferSnapshot(long id, String name, boolean sending, long doneBytes, long totalBytes,
+                         long bytesPerSec, boolean finished, boolean failed, long updatedMs) {
+            this.id = id;
+            this.name = name;
+            this.sending = sending;
+            this.doneBytes = doneBytes;
+            this.totalBytes = totalBytes;
+            this.bytesPerSec = bytesPerSec;
+            this.finished = finished;
+            this.failed = failed;
+            this.updatedMs = updatedMs;
+        }
+
+        float fraction() {
+            if (finished && !failed) {
+                return 1f;
+            }
+            if (totalBytes <= 0) {
+                return -1f;
+            }
+            return Math.max(0f, Math.min(1f, doneBytes / (float) totalBytes));
+        }
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Main, Boolean> mains = new ConcurrentHashMap<>();
@@ -103,6 +143,60 @@ public final class LinkService extends Service {
 
     static void removeListener(Runnable listener) {
         listeners.remove(listener);
+    }
+
+    static void addPulseListener(Runnable listener) {
+        pulseListeners.add(listener);
+    }
+
+    static void removePulseListener(Runnable listener) {
+        pulseListeners.remove(listener);
+    }
+
+    static void addTransferListener(Runnable listener) {
+        transferListeners.add(listener);
+    }
+
+    static void removeTransferListener(Runnable listener) {
+        transferListeners.remove(listener);
+    }
+
+    private static void tellPulseListeners() {
+        LinkService service = active;
+        if (service != null) {
+            service.handler.post(() -> {
+                for (Runnable listener : pulseListeners) {
+                    listener.run();
+                }
+            });
+        }
+    }
+
+    private static void tellTransferListeners() {
+        LinkService service = active;
+        if (service != null) {
+            service.handler.post(() -> {
+                for (Runnable listener : transferListeners) {
+                    listener.run();
+                }
+            });
+        }
+    }
+
+    static TransferSnapshot transferSnapshot() {
+        return transferSnapshot;
+    }
+
+    static JSONObject macPulse() {
+        LinkService service = active;
+        if (service != null) {
+            for (Main main : service.mains.keySet()) {
+                if (main.pulse != null) {
+                    return main.pulse;
+                }
+            }
+        }
+        return null;
     }
 
     /** The state shown by the app and by the Mac has changed. */
@@ -562,12 +656,41 @@ public final class LinkService extends Service {
         changed();
     }
 
+    private SafeFiles.Progress reportTransfer(long tid, String name, boolean sending, long totalBytes) {
+        long startMs = SystemClock.uptimeMillis();
+        long[] lastReport = {0};
+        publishTransfer(new TransferSnapshot(tid, name, sending, 0, totalBytes, 0, false, false, startMs));
+        return copied -> {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastReport[0] >= 50 || (totalBytes > 0 && copied >= totalBytes)) {
+                lastReport[0] = now;
+                long elapsed = Math.max(1L, now - startMs);
+                long bps = copied * 1000L / elapsed;
+                publishTransfer(new TransferSnapshot(tid, name, sending, copied, totalBytes, bps,
+                        false, false, now));
+            }
+        };
+    }
+
+    private void publishTransfer(TransferSnapshot snapshot) {
+        transferSnapshot = snapshot;
+        tellTransferListeners();
+    }
+
     private void get(JSONObject request, OutputStream out) throws IOException {
         long id = request.optLong("id", -1);
         boolean offered = request.has("id");
+        long tid = transferIds.incrementAndGet();
+        String name = "File";
+        long size = -1;
+        long startMs = SystemClock.uptimeMillis();
+        long copied = 0;
         try (Phone.Source source = offered ? openOffer(id)
                 : request.has("photo") ? phone.openPhoto(request.optLong("photo"))
                 : phone.openFile(request.optString("path"))) {
+            name = source.name;
+            size = source.size;
+            SafeFiles.Progress progress = reportTransfer(tid, name, true, size);
             if (source.size < 0) {
                 // the size is not known in advance: send it by blocks
                 writeLine(out, Json.of("name", source.name, "size", -1));
@@ -577,18 +700,26 @@ public final class LinkService extends Service {
                 while ((count = source.input.read(buffer)) > 0) {
                     data.writeInt(count);
                     data.write(buffer, 0, count);
+                    copied += count;
+                    progress.onBytes(copied);
                 }
                 data.writeInt(0);
                 data.flush();
             } else {
                 writeLine(out, Json.of("name", source.name, "size", source.size));
-                SafeFiles.copy(source.input, out, source.size);
+                SafeFiles.copy(source.input, out, source.size, progress);
+                copied = source.size;
                 out.flush();
             }
             if (offered) {
                 offers.remove(id);
             }
+            long endMs = SystemClock.uptimeMillis();
+            publishTransfer(new TransferSnapshot(tid, name, true, copied, size,
+                    copied * 1000L / Math.max(1L, endMs - startMs), true, false, endMs));
         } catch (IOException | RuntimeException e) {
+            long endMs = SystemClock.uptimeMillis();
+            publishTransfer(new TransferSnapshot(tid, name, true, copied, size, 0, true, true, endMs));
             writeLine(out, Json.of("error", String.valueOf(e.getMessage())));
         }
     }
@@ -607,16 +738,27 @@ public final class LinkService extends Service {
         if (size < 0) {
             throw new IOException("Invalid size");
         }
+        long tid = transferIds.incrementAndGet();
+        long startMs = SystemClock.uptimeMillis();
+        SafeFiles.Progress progress = reportTransfer(tid, name, false, size);
         try {
             if (request.has("folder")) {
                 String path = phone.save(request.getString("folder"), name, size, in,
-                        () -> writeLine(out, Json.of("ready", true)));
+                        () -> writeLine(out, Json.of("ready", true)), progress);
+                long endMs = SystemClock.uptimeMillis();
+                publishTransfer(new TransferSnapshot(tid, name, false, size, size,
+                        size * 1000L / Math.max(1L, endMs - startMs), true, false, endMs));
                 writeLine(out, Json.of("ok", true, "path", path));
                 return;
             }
-            phone.save(name, size, in);
+            phone.save(name, size, in, progress);
+            long endMs = SystemClock.uptimeMillis();
+            publishTransfer(new TransferSnapshot(tid, name, false, size, size,
+                    size * 1000L / Math.max(1L, endMs - startMs), true, false, endMs));
             writeLine(out, Json.of("ok", true));
         } catch (IOException | RuntimeException e) {
+            long endMs = SystemClock.uptimeMillis();
+            publishTransfer(new TransferSnapshot(tid, name, false, 0, size, 0, true, true, endMs));
             writeLine(out, Json.of("error", String.valueOf(e.getMessage())));
         }
     }
@@ -866,6 +1008,7 @@ public final class LinkService extends Service {
     private final class Main {
         final String mac;
         volatile JSONObject status; // of the Mac
+        volatile JSONObject pulse; // live audio, CPU, thermal telemetry of the Mac
         private final SSLSocket socket;
         private final OutputStream out;
         // so that a slow network does not block the phone
@@ -953,6 +1096,10 @@ public final class LinkService extends Service {
                 case "mac-status":
                     status = message;
                     tellListeners();
+                    break;
+                case "mac-pulse":
+                    pulse = message;
+                    tellPulseListeners();
                     break;
                 case "watch-pose":
                     handler.post(() -> watchPose(this, message.optBoolean("on")));

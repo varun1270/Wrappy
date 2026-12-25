@@ -9,6 +9,7 @@ struct PhoneStage: View {
     @AppStorage("followPhoneMotion") private var followMotion = true
     @AppStorage("showPhoneProximity") private var trackNearby = false
     @State private var screen: CGImage?
+    @State private var showSignalPanel = false
     @ObservedObject private var look = PhoneLook.shared
 
     private var active: TransferState? { phone.transfers.first { !$0.done } }
@@ -45,7 +46,8 @@ struct PhoneStage: View {
                                   : battery > 60 ? "battery.100percent" : battery > 20 ? "battery.50percent"
                                   : "battery.25percent").contentTransition(.numericText())
                         }
-                        SignalControl(presence: phone.presence, followMotion: $followMotion, trackNearby: $trackNearby)
+                        SignalControl(presence: phone.presence, followMotion: $followMotion, trackNearby: $trackNearby,
+                                      expanded: $showSignalPanel)
                     } else {
                         Label("Looking for it on this Wi-Fi", systemImage: "wifi").symbolEffect(.variableColor.iterative)
                     }
@@ -167,7 +169,7 @@ struct PhoneStage: View {
     }
 }
 
-private struct TrackedPhone: View {
+struct TrackedPhone: View {
     @ObservedObject var presence: PhonePresence
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var state: Phone3D.State
@@ -192,12 +194,12 @@ private struct ProximityReadout: View {
     }
 }
 
-private struct SignalControl: View {
+struct SignalControl: View {
     @ObservedObject var presence: PhonePresence
     @Binding var followMotion: Bool
     @Binding var trackNearby: Bool
+    @Binding var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded = false
 
     private var wifi: WiFiReading? { presence.wifi.map { WiFiReading(rssi: $0) } }
 
@@ -233,7 +235,7 @@ private struct SignalControl: View {
                     Spacer()
                     Button("Done") { expanded = false }.keyboardShortcut(.defaultAction)
                 }
-            }.padding(20).frame(width: 310, height: 268)
+            }.padding(20).frame(width: 310, height: 320)
         }
     }
 

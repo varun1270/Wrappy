@@ -36,4 +36,24 @@ public class BatteryViewTest {
         assertEquals("Mac battery, 18%, low battery, about 1 hour 1 minute left",
                 BatteryView.accessibilityText(18, false, false, 61));
     }
+
+    @Test
+    public void computesHealthHeatAndTransferFormatting() {
+        assertEquals(0f, BatteryView.healthHeat(0.30f, 0), 0.001f);
+        assertEquals(0.333f, BatteryView.healthHeat(0.65f, 0), 0.01f);
+        assertEquals(0.667f, BatteryView.healthHeat(0.20f, 2), 0.01f);
+        assertEquals(1f, BatteryView.healthHeat(0.99f, 3), 0.001f);
+
+        assertEquals("", BatteryView.formatSpeed(0));
+        assertEquals("640 KB/s", BatteryView.formatSpeed(640_000));
+        assertEquals("2.4 MB/s", BatteryView.formatSpeed(2_400_000));
+        assertEquals("18 MB/s", BatteryView.formatSpeed(18_200_000));
+
+        assertEquals("Sending · 12 MB/s", BatteryView.transferCaption(
+                new LinkService.TransferSnapshot(1, "video.mp4", true, 50, 100, 12_000_000, false, false, 0)));
+        assertEquals("Saved", BatteryView.transferCaption(
+                new LinkService.TransferSnapshot(2, "photo.jpg", false, 100, 100, 0, true, false, 0)));
+        assertEquals("Failed", BatteryView.transferCaption(
+                new LinkService.TransferSnapshot(3, "a.zip", true, 20, 100, 0, true, true, 0)));
+    }
 }

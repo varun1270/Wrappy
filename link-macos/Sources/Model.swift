@@ -32,6 +32,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         didSet { UserDefaults.standard.set(showNotifications, forKey: "notifications") }
     }
     @Published private(set) var openAtLogin = SMAppService.mainApp.status == .enabled
+    var openMainWindow: (() -> Void)?
 
     var identity: MacIdentity?
     private var browser: NWBrowser?
@@ -69,6 +70,10 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         mac.onChange = { [weak self] in
             guard let self else { return }
             self.phones.forEach { $0.send(self.mac.message) }
+        }
+        mac.onPulse = { [weak self] pulse in
+            guard let self else { return }
+            self.phones.filter(\.connected).forEach { $0.send(pulse) }
         }
         mac.watch()
         browse()
@@ -127,6 +132,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
 
     private func tick() {
+        mac.setActive(phones.contains(where: \.connected))
         phones.forEach { $0.connect(endpoints) }
         if let pairing {
             if pairing.expired {
@@ -323,6 +329,16 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             message = error.localizedDescription
         }
         openAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func showMainWindow(page: Page? = nil) {
+        if let page { self.page = page }
+        if let openMainWindow {
+            openMainWindow()
+        } else if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" || $0.title == "Wrappy Link" }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func chooseFiles(for phone: Phone) {

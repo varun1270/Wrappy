@@ -518,6 +518,11 @@ final class Phone {
      * content is only read after ready, so that a refusal reaches the Mac. Return its path.
      */
     String save(String folder, String name, long size, InputStream input, Ready ready) throws IOException {
+        return save(folder, name, size, input, ready, null);
+    }
+
+    String save(String folder, String name, long size, InputStream input, Ready ready,
+                SafeFiles.Progress progress) throws IOException {
         File parent = resolve(folder);
         if (!parent.isDirectory()) {
             throw new IOException("This folder does not exist anymore");
@@ -529,7 +534,7 @@ final class Phone {
         File partial = SafeFiles.partial(parent);
         try (FileOutputStream out = new FileOutputStream(partial)) {
             ready.run();
-            SafeFiles.copy(input, out, size);
+            SafeFiles.copy(input, out, size, progress);
             out.getFD().sync();
         } catch (IOException | RuntimeException e) {
             partial.delete();
@@ -548,6 +553,10 @@ final class Phone {
 
     /** Save a file of the Mac into Download/Wrappy Link, only once it is complete. */
     void save(String name, long size, InputStream input) throws IOException {
+        save(name, size, input, null);
+    }
+
+    void save(String name, long size, InputStream input, SafeFiles.Progress progress) throws IOException {
         ContentResolver resolver = context.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, SafeFiles.name(name));
@@ -559,7 +568,7 @@ final class Phone {
         }
         boolean ok = false;
         try (OutputStream out = resolver.openOutputStream(uri)) {
-            SafeFiles.copy(input, out, size);
+            SafeFiles.copy(input, out, size, progress);
             ok = true;
         } finally {
             if (ok) {
