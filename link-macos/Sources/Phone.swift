@@ -103,17 +103,20 @@ final class Phone: ObservableObject, Identifiable {
     private var consentRequest: UUID?
     private var queued: [() -> Void] = [] // transfers
     private let hotspot: Hotspot
+    private let bluetooth: Bluetooth
     private let folder: URL
     private var hotspotAddress: String? // of the phone, while this Mac uses its hotspot
 
     var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Wrappy")
 
-    init(_ saved: Saved, identity: MacIdentity, folder: URL, hotspot: Hotspot = Hotspot()) {
+    init(_ saved: Saved, identity: MacIdentity, folder: URL, hotspot: Hotspot = Hotspot(),
+         bluetooth: Bluetooth = Bluetooth()) {
         self.saved = saved
         self.identity = identity
         self.folder = folder
         self.hotspot = hotspot
+        self.bluetooth = bluetooth
     }
 
     // MARK: Connection
@@ -338,15 +341,30 @@ final class Phone: ObservableObject, Identifiable {
 
     // MARK: Hotspot
 
-    /// Use the mobile internet of the phone.
+    /// Use the mobile internet of the phone. It is asked by Bluetooth if they are not on the same network.
     func useInternet() {
         guard internet == .off else { return }
         guard let name = saved.hotspot else { return onMessage("Type the name of the hotspot of the phone in the settings first.") }
-        guard connected else { return onMessage("The phone is not connected") }
         internet = .starting
-        send(["type": "hotspot", "on": true])
-        // the phone may leave the Wi-Fi at once: do not wait for its answer
-        let address = main?.address?.split(separator: ":").first.map(String.init)
+        if connected {
+            send(["type": "hotspot", "on": true])
+            // the phone may leave the Wi-Fi at once: do not wait for its answer
+            return join(name, main?.address?.split(separator: ":").first.map(String.init))
+        }
+        bluetooth.ask(true, phone: id, identity: identity) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let tap):
+                if tap { self.onMessage("Tap the notification of Wrappy Link on your phone to turn on its hotspot.") }
+                self.join(name, nil)
+            case .failure(let error):
+                self.internet = .off
+                self.onMessage(error.localizedDescription)
+            }
+        }
+    }
+
+    private func join(_ name: String, _ address: String?) {
         hotspot.join(name, Hotspot.password(folder, id), phone: address) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -358,7 +376,7 @@ final class Phone: ObservableObject, Identifiable {
                 self.watchHotspot(router)
             case .failure(let error):
                 self.internet = .off
-                self.send(["type": "hotspot", "on": false])
+                self.turnOffHotspot()
                 self.onMessage(error.localizedDescription)
             }
         }
@@ -368,9 +386,20 @@ final class Phone: ObservableObject, Identifiable {
     func stopInternet() {
         guard internet != .off else { return }
         hotspot.cancel()
-        if internet == .on, !connected { onMessage("The phone is not connected: turn off its hotspot on it.") }
-        send(["type": "hotspot", "on": false])
+        turnOffHotspot()
         if internet == .starting { internet = .off }
+    }
+
+    private func turnOffHotspot() {
+        if connected { return send(["type": "hotspot", "on": false]) }
+        bluetooth.ask(false, phone: id, identity: identity) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(true): self.onMessage("Tap the notification of Wrappy Link on your phone to turn off its hotspot.")
+            case .failure where self.internet == .on: self.onMessage("The phone does not answer: turn off its hotspot on it.")
+            default: break
+            }
+        }
     }
 
     func saveHotspot(_ name: String, password: String?) {
@@ -388,6 +417,7 @@ final class Phone: ObservableObject, Identifiable {
     /// Nothing about it stays on this Mac.
     func forgetHotspot() {
         hotspot.cancel()
+        bluetooth.cancel()
         try? Hotspot.save(nil, folder, id)
     }
 

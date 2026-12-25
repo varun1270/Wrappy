@@ -47,6 +47,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 <key>LSFileQuarantineEnabled</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Wrappy Link connects to the phone you paired, on your local network.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Wrappy Link asks your phone for its hotspot when they are not on the same Wi-Fi.</string>
 <key>NSLocationUsageDescription</key><string>macOS requires it to join the hotspot of your phone. Wrappy Link does not use your location.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>macOS requires it to join the hotspot of your phone. Wrappy Link does not use your location.</string>
 <key>NSBonjourServices</key><array><string>_wrappylink._tcp</string></array>

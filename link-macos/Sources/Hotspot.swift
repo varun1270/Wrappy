@@ -52,7 +52,8 @@ final class Hotspot {
                     last = failure
                     if case .refused = failure { refusals += 1 }
                     if refusals == 2 { break } // it would be refused again
-                } else if let router = Self.wait(for: network, other: before) {
+                } else if let router = Self.wait(for: network, other: before) ?? (phone == nil ? network.router() : nil) {
+                    // without a connection to the phone, this Mac may already have been on its hotspot
                     return finish(.success(router))
                 } else {
                     last = .refused("no address was received")

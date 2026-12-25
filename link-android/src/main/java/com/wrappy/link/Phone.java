@@ -90,11 +90,11 @@ final class Phone {
                 "free", storage.getAvailableBytes(), "total", storage.getTotalBytes(),
                 "ringing", ringing != null, "media", media(),
                 "pen", hasPen(),
-                "hotspot", hotspot.exists() ? hotspot.isOn() : null, // absent if there is none
+                "hotspot", Hotspot.exists(context) ? hotspot.isOn() : null, // absent if there is none
                 "folders", true, // it knows "folder" in put, and the requests "move" and "folder"
                 "can", Json.of("control", ControlService.get() != null,
                         "notifications", NotificationsService.get() != null,
-                        "files", canBrowse(), "photos", canReadPhotos(),
+                        "files", canBrowse(), "photos", canReadPhotos(context),
                         "sound", context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED),
                 "mirroring", ScreenService.get() != null);
@@ -133,7 +133,7 @@ final class Phone {
         return Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager();
     }
 
-    boolean canReadPhotos() {
+    static boolean canReadPhotos(Context context) {
         return canBrowse() || context.checkSelfPermission(Build.VERSION.SDK_INT >= 33
                 ? Manifest.permission.READ_MEDIA_IMAGES : Manifest.permission.READ_EXTERNAL_STORAGE)
                 == PackageManager.PERMISSION_GRANTED;

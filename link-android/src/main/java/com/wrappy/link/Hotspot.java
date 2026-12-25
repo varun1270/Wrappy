@@ -69,15 +69,15 @@ final class Hotspot {
     }
 
     /** Some tablets do not have any. */
-    boolean exists() {
-        return component() != null;
+    static boolean exists(Context context) {
+        return component(context) != null;
     }
 
     boolean isOn() {
         return state == ON;
     }
 
-    private ComponentName component() {
+    private static ComponentName component(Context context) {
         return page().resolveActivity(context.getPackageManager());
     }
 
@@ -97,11 +97,16 @@ final class Hotspot {
             return;
         }
         request = new Request(on);
-        if (ControlService.get() == null || !phone.canOpenWindows() || !isUnlocked()) {
+        if (needsTap(on)) {
             ask();
         } else {
             open();
         }
+    }
+
+    /** Tell if the user has to help, by the notification. */
+    boolean needsTap(boolean on) {
+        return isOn() != on && (ControlService.get() == null || !phone.canOpenWindows() || !isUnlocked());
     }
 
     private boolean isUnlocked() {
@@ -112,7 +117,7 @@ final class Hotspot {
     private void open() {
         Request current = request;
         ControlService control = ControlService.get();
-        ComponentName page = component();
+        ComponentName page = component(context);
         if (control == null || page == null || !phone.start(newPage(), label(current.on))) {
             ask();
             return;
@@ -145,7 +150,7 @@ final class Hotspot {
         Request current = request;
         LinkService.ask(context, newPage(), label(current.on));
         ControlService control = ControlService.get();
-        ComponentName page = component();
+        ComponentName page = component(context);
         String what = current.on ? "turn on its hotspot." : "turn off its hotspot.";
         if (control == null || page == null) {
             request = null;

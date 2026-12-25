@@ -147,7 +147,9 @@ struct PhoneView: View {
     @ViewBuilder private var page: some View {
         if !phone.connected && model.page != .settings {
             Empty(icon: "wifi", title: "Looking for \(phone.saved.name)",
-                  text: "Use the same Wi-Fi on both. If it stays here, open Wrappy Link on the phone.")
+                  text: phone.saved.hotspot == nil ? "Use the same Wi-Fi on both. If it stays here, open Wrappy Link on the phone."
+                      : "Use the same Wi-Fi on both, or the hotspot of the phone: this Mac asks for it by Bluetooth.",
+                  action: phone.saved.hotspot == nil ? nil : (phone.internetTitle, phone.switchInternet))
                 .frame(width: 440, height: 330).glass(RoundedRectangle(cornerRadius: 34, style: .continuous), white: 0.62)
         } else {
             switch model.page {
@@ -935,6 +937,18 @@ struct SettingsView: View {
     }
 }
 
+private extension Phone {
+    var internetTitle: String {
+        switch internet {
+        case .off: "Use its internet"
+        case .starting: "Stop connecting to its hotspot"
+        case .on: "Stop using its internet"
+        }
+    }
+
+    func switchInternet() { internet == .off ? useInternet() : stopInternet() }
+}
+
 private struct HotspotFields: View {
     @ObservedObject var phone: Phone
     @State private var name = ""
@@ -1064,17 +1078,14 @@ struct MenuView: View {
                                                                  set: { phone.displayText = $0 })) {
                     ForEach(DisplayText.allCases, id: \.self) { Text($0.title) }
                 }
-                if phone.hasHotspot {
-                    Button(phone.internet == .off ? "Use its internet" : phone.internet == .on ? "Stop using its internet"
-                           : "Stop connecting to its hotspot") {
-                        phone.internet == .off ? phone.useInternet() : phone.stopInternet()
-                    }
-                }
                 Button("Send files...") { model.chooseFiles(for: phone) }
                 Button(phone.ringing ? "Stop ringing" : "Make the phone ring") {
                     phone.send(["type": "ring", "on": !phone.ringing])
                 }
             }.disabled(!phone.connected)
+            if phone.connected ? phone.hasHotspot : phone.saved.hotspot != nil { // asked by Bluetooth if it is not connected
+                Button(phone.internetTitle) { phone.switchInternet() }
+            }
             Divider()
         }
         Button("Open Wrappy Link") {

@@ -15,7 +15,8 @@ link-macos/build.sh        # build/Wrappy Link.app
 
 Copy the APK to the phone and open it, or use `adb install` once. The app itself never uses adb.
 
-Then open both apps on the same Wi-Fi, and scan the QR code of the Mac with the phone.
+Then open both apps on the same Wi-Fi, and scan the QR code of the Mac with the phone. Once they are paired, they can also
+be connected without a common Wi-Fi, by the hotspot of the phone (see below).
 
 Everything else is off until it is allowed in the phone app. If the APK was opened from a browser
 or a file manager, Android 13 and later first refuse _Control the screen_ and _Notifications_
@@ -40,6 +41,7 @@ or a file manager, Android 13 and later first refuse _Control the screen_ and _N
 | Shared clipboard | |
 | Open an app, a link or a number on the phone | opens at once with _Control the screen_, otherwise by a notification |
 | Use the mobile internet of the phone on the Mac, by its hotspot | turned on at once with _Control the screen_, otherwise by a notification |
+| Turn on this hotspot without a common Wi-Fi | _Bluetooth_ |
 | Battery, storage, flashlight, find my phone, find my Mac | |
 | From the phone: battery and volume of the Mac, mute it, turn off its display | |
 
@@ -76,6 +78,10 @@ asks to allow Wrappy Link in _Location Services_, since it hides the names of th
 remembers the network of a hotspot without a password: anybody can join it, or create one with the same name.
 _Stop using its internet_ turns off the hotspot, and macOS goes back to a Wi-Fi it knows.
 
+Without a common Wi-Fi, _Use its internet_ is also on the page shown while the Mac is looking for the phone. The Mac asks for
+the hotspot by Bluetooth, joins it, then everything works as on a Wi-Fi. The Bluetooth of both must be on, but nothing has to
+be paired in its settings: it only carries this request, since it is too slow for the rest.
+
 Android sets some limits to the apps, which only adb can exceed:
 
  - what is copied on the phone is only sent by the button _Clipboard_ (also in the quick settings) or
@@ -103,6 +109,9 @@ Android sets some limits to the apps, which only adb can exceed:
    file it received. The phone only opens the links of the web, phone, messages, mail and maps.
  - The password of the hotspot is in the same folder as the key of the Mac, readable by the user only. It is not sent
    to the phone, and _Forget_ deletes it.
+ - By Bluetooth, the phone only accepts to turn its hotspot on or off. The request is signed by the key of a paired Mac,
+   for a number that the phone chose for it: nobody can create or repeat it. While a Mac is paired and _Bluetooth_ is
+   allowed, the devices nearby can see that a phone has Wrappy Link, but not its name.
  - What is marked as private by the password managers is not sent by the shared clipboard.
  - Wrappy connects to Wrappy Link on a port of this Mac only, with a secret given in its environment
    (option `--link`).
@@ -135,6 +144,10 @@ sends files to `Download/Wrappy Link`. It says `"pen": true` if it has an active
 `{"type": "hotspot", "on": true}` asks the phone to turn on its hotspot, or to turn it off. The phone tells its state by
 `hotspot` in its status, which is absent if it has none. The Mac does not wait for it, since the phone may leave the
 Wi-Fi at once: it looks for the network, then connects to the phone at the address of its router.
+
+If it is not connected, the Mac asks it by Bluetooth Low Energy. It reads a number of 16 bytes, writes its request (see
+[`BluetoothRequest.java`](../link-android/src/main/java/com/wrappy/link/BluetoothRequest.java)), then reads the answer: 1 if a
+notification must be tapped on the phone, or 0.
 
 ## Tests
 

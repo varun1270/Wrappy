@@ -154,6 +154,20 @@ extension NWEndpoint {
 
 // identity
 let identity = try MacIdentity.load(folder: folder.appendingPathComponent("mac"))
+
+// the request sent by Bluetooth, whose size is limited to 512 bytes
+let number = Data(0..<16), signed = try Bluetooth.sign(true, number: number, phone: "phone", identity: identity)
+let split = 2 + Int(signed[1])
+check(signed[0] == 1 && signed.count <= 512 && fingerprint(signed[split...]) == identity.fingerprint,
+      "the request has the certificate of this Mac")
+let publicKey = SecCertificateCreateWithData(nil, Data(signed[split...]) as CFData).flatMap(SecCertificateCopyKey)!
+func isSigned(_ text: String) -> Bool {
+    SecKeyVerifySignature(publicKey, .ecdsaSignatureMessageX962SHA256, Data(text.utf8) as CFData, Data(signed[2..<split]) as CFData, nil)
+}
+check(isSigned("WRAPPYHOTSPOT:1:000102030405060708090a0b0c0d0e0f:phone:\(identity.fingerprint):on")
+      && !isSigned("WRAPPYHOTSPOT:1:000102030405060708090a0b0c0d0e0f:phone:\(identity.fingerprint):off"),
+      "it is signed for this number, this phone and this request")
+
 check(try MacIdentity.load(folder: folder.appendingPathComponent("mac")).fingerprint == identity.fingerprint,
       "the key of the Mac is kept")
 let stranger = try MacIdentity.load(folder: folder.appendingPathComponent("stranger"))
@@ -231,7 +245,17 @@ let network = Hotspot.Network(join: { name, password in
         return answer
     }
 }, router: { DispatchQueue.main.sync { router } }, pause: 0.05, timeout: 1)
-let phone = Phone(saved, identity: identity, folder: folder, hotspot: Hotspot(network))
+// neither is its Bluetooth used
+final class NoBluetooth: Bluetooth {
+    var asked: [Bool] = [], result: Result<Bool, Error> = .success(false)
+    override func ask(_ on: Bool, phone: String, identity: MacIdentity, _ handler: @escaping Handler) {
+        asked.append(on)
+        DispatchQueue.main.async { handler(self.result) }
+    }
+    override func cancel() {}
+}
+let bluetooth = NoBluetooth()
+let phone = Phone(saved, identity: identity, folder: folder, hotspot: Hotspot(network), bluetooth: bluetooth)
 phone.downloads = folder.appendingPathComponent("downloads")
 var received: URL?, link: URL?
 phone.onReceived = { received = $0 }
@@ -319,6 +343,36 @@ phone.stopInternet()
 asked = []
 wait(0.5)
 check(phone.internet == .off && asked.count <= 1, "it can be stopped while it starts")
+check(bluetooth.asked.isEmpty, "the Bluetooth is not used while the phone is connected")
+
+// without a network, it is asked by Bluetooth
+phone.disconnect()
+bluetooth.result = .failure(LinkError("not found by Bluetooth"))
+(said, asked) = ("", [])
+phone.useInternet()
+wait(3) { phone.internet == .off }
+check(phone.internet == .off && said.contains("Bluetooth") && asked.isEmpty, "a phone which is not near is an error")
+bluetooth.result = .success(true)
+(said, answers) = ("", [.notFound, nil])
+phone.useInternet()
+wait(5) { phone.internet == .on && phone.connected }
+check(phone.internet == .on && phone.connected, "the phone is connected without a common network")
+check(said.contains("Tap the notification"), "the user is told to tap the notification")
+phone.disconnect()
+bluetooth.asked = []
+phone.stopInternet()
+check(bluetooth.asked == [false], "its hotspot is turned off by Bluetooth if the connection is lost")
+router = "192.168.1.1"
+wait(5) { phone.internet == .off }
+answers = [nil]
+router = "localhost"
+phone.useInternet()
+wait(15) { phone.internet != .starting }
+check(phone.internet == .on, "this Mac may already be on the hotspot")
+router = "192.168.1.1"
+wait(5) { phone.internet == .off }
+phone.connect([])
+wait(5) { phone.connected }
 phone.forgetHotspot()
 check(!FileManager.default.fileExists(atPath: password.path), "the password is deleted with the phone")
 phone.onMessage = { _ in }

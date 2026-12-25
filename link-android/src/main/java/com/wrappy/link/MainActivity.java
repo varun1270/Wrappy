@@ -284,6 +284,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Forget", (dialog, which) -> {
                     Identity.remove(this, mac);
                     LinkService.disconnect(mac);
+                    LinkService.changed();
                     show();
                 })
                 .setNegativeButton("Cancel", null)
@@ -801,11 +802,11 @@ public final class MainActivity extends Activity {
         return false;
     }
 
-    private void ask(String permission) {
-        if (granted(permission)) {
+    private void ask(String... permissions) {
+        if (granted(permissions[permissions.length - 1])) {
             open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
         } else {
-            requestPermissions(new String[]{permission}, 0);
+            requestPermissions(permissions, 0);
         }
     }
 
@@ -819,7 +820,7 @@ public final class MainActivity extends Activity {
                         new ComponentName(this, NotificationsService.class)),
                 () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))));
         list.add(new Permission(R.drawable.ic_photo, "Photos", "See and save them",
-                new Phone(this).canReadPhotos(), () -> ask(Build.VERSION.SDK_INT >= 33
+                Phone.canReadPhotos(this), () -> ask(Build.VERSION.SDK_INT >= 33
                         ? Manifest.permission.READ_MEDIA_IMAGES : Manifest.permission.READ_EXTERNAL_STORAGE)));
         if (Build.VERSION.SDK_INT >= 30) {
             list.add(new Permission(R.drawable.ic_folder, "All files", "Browse the storage",
@@ -832,6 +833,10 @@ public final class MainActivity extends Activity {
             list.add(new Permission(R.drawable.ic_alert, "App alerts", "Links and requests",
                     granted(Manifest.permission.POST_NOTIFICATIONS),
                     () -> ask(Manifest.permission.POST_NOTIFICATIONS)));
+        }
+        if (Build.VERSION.SDK_INT >= 31 && Hotspot.exists(this)) {
+            list.add(new Permission(R.drawable.ic_bluetooth, "Bluetooth", "Ask for the hotspot without Wi-Fi",
+                    Bluetooth.isAllowed(this), () -> ask(Bluetooth.PERMISSIONS)));
         }
         list.add(new Permission(R.drawable.ic_battery, "Stay connected", "Ignore the battery saver",
                 getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()),

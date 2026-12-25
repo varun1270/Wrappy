@@ -50,6 +50,8 @@ model.cancelPairing()
 model.add(paired)
 model.phone!.downloads = folder.appendingPathComponent("downloads")
 save("disconnected")
+model.phone!.saveHotspot("Home", password: nil)
+save("disconnected-hotspot")
 model.phone!.connect([])
 wait(4) { model.phone!.notifications.count == 4 }
 for page in Page.allCases {

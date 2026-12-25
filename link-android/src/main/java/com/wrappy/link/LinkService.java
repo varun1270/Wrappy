@@ -77,6 +77,7 @@ public final class LinkService extends Service {
     private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     private final AtomicBoolean showing = new AtomicBoolean();
     private Phone phone;
+    private Bluetooth bluetooth;
     private volatile ServerSocket server;
     private NsdManager.RegistrationListener registration;
     private WifiManager.WifiLock wifiLock;
@@ -104,7 +105,7 @@ public final class LinkService extends Service {
     static void changed() {
         LinkService service = active;
         if (service != null) {
-            service.handler.post(service::updateNotification);
+            service.handler.post(service::update);
             if (service.connected()) {
                 service.background(() -> send(service.phone.status()));
             }
@@ -206,6 +207,7 @@ public final class LinkService extends Service {
         super.onCreate();
         active = this;
         phone = new Phone(this);
+        bluetooth = new Bluetooth(this, phone.hotspot);
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Connection",
                 NotificationManager.IMPORTANCE_MIN));
@@ -250,6 +252,7 @@ public final class LinkService extends Service {
     public void onDestroy() {
         active = null;
         phone.ring(false);
+        bluetooth.close();
         phone.hotspot.close();
         unregisterReceiver(batteryReceiver);
         if (registration != null) {
@@ -290,9 +293,10 @@ public final class LinkService extends Service {
         return builder.build();
     }
 
-    private void updateNotification() {
+    private void update() {
         if (active == this) {
             getSystemService(NotificationManager.class).notify(1, notification());
+            bluetooth.update(); // it may just have been allowed, or the last Mac forgotten
         }
     }
 
