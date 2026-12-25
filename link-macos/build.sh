@@ -59,7 +59,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSLocalNetworkUsageDescription</key><string>Wrappy Link connects to the phone you paired, on your local network.</string>
 <key>NSCameraUsageDescription</key><string>macOS requires it to give the picture of your phone to Wrappy Camera. Wrappy Link does not use the camera of this Mac.</string>
 <key>NSMicrophoneUsageDescription</key><string>macOS requires it to give the sound of your phone to Wrappy Microphone. Wrappy Link does not use the microphone of this Mac.</string>
-<key>NSBluetoothAlwaysUsageDescription</key><string>Wrappy Link asks your phone for its hotspot when they are not on the same Wi-Fi.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Wrappy Link uses Bluetooth to estimate how close your phone is and to request its hotspot when Wi-Fi is unavailable.</string>
 <key>NSLocationUsageDescription</key><string>macOS requires it to join the hotspot of your phone. Wrappy Link does not use your location.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>macOS requires it to join the hotspot of your phone. Wrappy Link does not use your location.</string>
 <key>NSBonjourServices</key><array><string>_wrappylink._tcp</string></array>

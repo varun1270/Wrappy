@@ -2,7 +2,7 @@ package com.wrappy.link;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -25,15 +25,21 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -49,6 +55,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** The Mac and what to send to it. A second page has what it is allowed to do, and the paired Macs. */
 public final class MainActivity extends Activity {
@@ -58,6 +65,9 @@ public final class MainActivity extends Activity {
     private static final int INK = Palette.INK;
     private static final int GRAY = Palette.GRAY;
     private static final int PANE = 0xa3eff6ff; // the tint of the glass
+    private static final int READING_PANE = 0xc4f4f8ff;
+    private static final int OUTLINE = 0x261d386f;
+    private static final int DANGER = 0xffa12639;
     private static final String SCROLLED = "scrolled"; // the page, from 0 to 1
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -69,6 +79,8 @@ public final class MainActivity extends Activity {
     private long volumeSent;
     private View home;
     private View settings;
+    private ScrollView homeScroll;
+    private ScrollView settingsScroll;
     private LinearLayout list; // of the settings
     private LinearLayout panel;
     private LinearLayout actions;
@@ -129,7 +141,7 @@ public final class MainActivity extends Activity {
         }
         float scrolled = state.getFloat(SCROLLED);
         if (scrolled > 0) {
-            ScrollView scroll = scrollOf(inSettings ? settings : home);
+            ScrollView scroll = inSettings ? settingsScroll : homeScroll;
             scroll.post(() -> scroll.scrollTo(0, Math.round(scrolled * rangeOf(scroll))));
         }
     }
@@ -137,7 +149,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        ScrollView scroll = scrollOf(inSettings ? settings : home);
+        ScrollView scroll = inSettings ? settingsScroll : homeScroll;
         state.putBoolean(SETTINGS, inSettings);
         state.putFloat(SCROLLED, scroll.getScrollY() / (float) Math.max(1, rangeOf(scroll)));
     }
@@ -147,12 +159,9 @@ public final class MainActivity extends Activity {
         return waiting;
     }
 
-    private static ScrollView scrollOf(View page) {
-        return (ScrollView) ((FrameLayout) page).getChildAt(0);
-    }
-
     private static int rangeOf(ScrollView scroll) {
-        return Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight());
+        return Math.max(0, scroll.getChildAt(0).getHeight() + scroll.getPaddingTop()
+                + scroll.getPaddingBottom() - scroll.getHeight());
     }
 
     @Override
@@ -244,17 +253,69 @@ public final class MainActivity extends Activity {
     }
 
     private void paste() {
+        LinearLayout input = new LinearLayout(this);
+        input.setOrientation(LinearLayout.VERTICAL);
         EditText field = new EditText(this);
-        field.setHint("WRAPPYLINK:1:...");
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        new AlertDialog.Builder(this)
-                .setTitle("Code of the Mac")
-                .setMessage("Paste the code copied from Wrappy Link on your Mac.")
-                .setView(field)
-                .setPositiveButton("Continue", (dialog, which) ->
-                        confirm(PairingCode.parse(field.getText().toString())))
-                .setNegativeButton("Cancel", null)
-                .show();
+        field.setHint("WRAPPYLINK:1:…");
+        field.setContentDescription("Pairing code");
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setSingleLine();
+        field.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setTextColor(INK);
+        field.setHintTextColor(GRAY);
+        field.setTextSize(16);
+        field.setPadding(dp(16), dp(14), dp(16), dp(14));
+        updateCodeField(field, false);
+        TextView error = text("That pairing code is incomplete or invalid.", 14, DANGER);
+        error.setPadding(dp(8), dp(6), dp(8), 0);
+        error.setVisibility(View.GONE);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        input.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        input.addView(error);
+
+        Consumer<Dialog> submit = dialog -> {
+            PairingCode code = PairingCode.parse(field.getText().toString());
+            if (code == null) {
+                error.setVisibility(View.VISIBLE);
+                updateCodeField(field, true);
+                return;
+            }
+            dialog.dismiss();
+            confirm(code);
+        };
+        Dialog dialog = question("Enter pairing code", "Paste the code copied from Wrappy Link on your Mac.",
+                input, "Continue", false, submit);
+        field.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_GO) {
+                return false;
+            }
+            submit.accept(dialog);
+            return true;
+        });
+        field.setOnFocusChangeListener((view, focused) -> updateCodeField(field, error.getVisibility() == View.VISIBLE));
+        field.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+                if (error.getVisibility() == View.VISIBLE) {
+                    error.setVisibility(View.GONE);
+                    updateCodeField(field, false);
+                }
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) { }
+        });
+    }
+
+    private void updateCodeField(EditText field, boolean invalid) {
+        GradientDrawable background = shape(0xeaffffff, 16);
+        background.setStroke(dp(invalid || field.hasFocus() ? 2 : 1),
+                invalid ? DANGER : field.hasFocus() ? Palette.ACCENT : OUTLINE);
+        field.setBackground(background);
     }
 
     private void confirm(PairingCode code) {
@@ -262,33 +323,63 @@ public final class MainActivity extends Activity {
             toast("This is not a code of Wrappy Link");
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Pair with " + code.name + "?")
-                .setMessage("This Mac will receive what you allow in this app: notifications, files, "
-                        + "screen and control. Only pair a Mac which is yours.")
-                .setPositiveButton("Pair", (dialog, which) -> {
-                    waiting = code;
-                    Identity.startPairing(code);
-                    handler.removeCallbacks(pairingTimeout);
-                    handler.postDelayed(pairingTimeout, 60_000);
-                    show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        question("Pair with " + code.name + "?", "This Mac will receive what you allow in this app: notifications, files, "
+                + "screen and control. Only pair a Mac which is yours.", null, "Pair", false, dialog -> {
+            dialog.dismiss();
+            waiting = code;
+            Identity.startPairing(code);
+            handler.removeCallbacks(pairingTimeout);
+            handler.postDelayed(pairingTimeout, 60_000);
+            show();
+        });
     }
 
     private void forget(String mac, String name) {
-        new AlertDialog.Builder(this)
-                .setTitle("Forget " + name + "?")
-                .setMessage("It will be disconnected, and will have to be paired again.")
-                .setPositiveButton("Forget", (dialog, which) -> {
-                    Identity.remove(this, mac);
-                    LinkService.disconnect(mac);
-                    LinkService.changed();
-                    show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        question("Forget " + name + "?", "This Mac will disconnect. You can pair it again later.", null, "Forget", true, dialog -> {
+            dialog.dismiss();
+            Identity.remove(this, mac);
+            LinkService.disconnect(mac);
+            LinkService.changed();
+            show();
+        });
+    }
+
+    private Dialog question(String question, String detail, View field, String answer, boolean destructive,
+                            Consumer<Dialog> action) {
+        Dialog dialog = new Dialog(this, R.style.Dialog);
+        LinearLayout pane = new LinearLayout(this);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        pane.setPadding(dp(18), dp(22), dp(18), dp(18));
+        pane.setAccessibilityPaneTitle(question);
+        pane.setBackground(new Glass(leaves, pane, dp(28), READING_PANE));
+        TextView name = bold(text(question, 22, INK));
+        name.setAccessibilityHeading(true);
+        name.setPadding(dp(4), 0, dp(4), 0);
+        pane.addView(name);
+        TextView more = text(detail, 15, GRAY);
+        more.setPadding(dp(4), 0, dp(4), 0);
+        pane.addView(margin(more, 6, 0));
+        if (field != null) {
+            pane.addView(margin(field, 14, 0));
+        }
+        LinearLayout buttons = new LinearLayout(this);
+        View cancel = button(0, "Cancel", false, dialog::dismiss);
+        View accept = button(0, answer, destructive ? DANGER : Palette.ACCENT, () -> action.accept(dialog));
+        buttons.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
+        second.setMarginStart(dp(10));
+        buttons.addView(accept, second);
+        pane.addView(margin(buttons, 18, 0));
+        ScrollView scroll = new ScrollView(this); // with the keyboard on a small screen
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(pane);
+        dialog.setContentView(scroll);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
+        int width = getResources().getDisplayMetrics().widthPixels;
+        dialog.getWindow().setLayout(Math.min(width - dp(32), dp(420)), -2);
+        return dialog;
     }
 
     // --- Interface
@@ -360,14 +451,15 @@ public final class MainActivity extends Activity {
             half.setMarginStart(dp(20));
             panel.setLayoutParams(half);
         }
-        return scroll(page);
+        return wrapHome(page);
     }
 
     /** The battery floats above the leaves, the volume and the display of the Mac are below them. */
     private void addControls(FrameLayout stage) {
         battery = new BatteryView(this, leaves);
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.TOP | Gravity.END);
-        corner.setMargins(0, dp(wide ? 0 : 18), dp(wide ? 0 : 6), 0);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        corner.topMargin = dp(wide ? 44 : 2);
+        corner.setMarginEnd(0);
         stage.addView(battery, corner);
 
         controls = new LinearLayout(this);
@@ -408,7 +500,10 @@ public final class MainActivity extends Activity {
         int level = mac == null ? -1 : mac.optInt("battery", -1);
         float value = mac == null ? -1 : (float) mac.optDouble("volume", -1);
         if (level >= 0) {
-            battery.set(level, mac.optBoolean("charging"));
+            battery.set(level, mac.optBoolean("charging"), mac.optBoolean("batteryIsCharging"),
+                    mac.optInt("batteryMinutes", -1));
+        } else {
+            battery.clear();
         }
         if (value >= 0) {
             volume.set(value, mac.optBoolean("muted"));
@@ -492,15 +587,28 @@ public final class MainActivity extends Activity {
         LinearLayout page = page();
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.addView(round(R.drawable.ic_back, "Back", () -> showSettings(false)));
-        TextView name = bold(text("Settings", 24, INK));
-        name.setPadding(dp(14), 0, 0, 0);
-        bar.addView(name);
-        page.addView(bar);
+        bar.setPadding(dp(5), dp(4), dp(12), dp(4));
+        bar.setBackground(new Glass(leaves, bar, dp(27), READING_PANE));
+        ImageView back = image(R.drawable.ic_back, INK, 48, 12);
+        back.setContentDescription("Back");
+        press(back, shape(0x8cffffff, 24), 24, () -> showSettings(false));
+        bar.addView(back);
+        TextView name = bold(text("Settings", 22, INK));
+        name.setAccessibilityHeading(true);
+        name.setPaddingRelative(dp(10), dp(4), 0, dp(4));
+        bar.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        page.addView(margin(bar, 0, 10));
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        page.addView(list);
-        return scroll(page);
+        settingsScroll = scroll(list);
+        settingsScroll.setPadding(0, dp(2), 0, 0);
+        settingsScroll.setVerticalScrollBarEnabled(true);
+        settingsScroll.setVerticalScrollbarThumbDrawable(shape(0x66364a78, 2));
+        settingsScroll.setVerticalFadingEdgeEnabled(true);
+        settingsScroll.setFadingEdgeLength(dp(10));
+        settingsScroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> leaves.refreshGlass());
+        page.addView(settingsScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        return page;
     }
 
     private LinearLayout page() {
@@ -523,12 +631,17 @@ public final class MainActivity extends Activity {
         return page;
     }
 
-    private View scroll(LinearLayout page) {
+    private ScrollView scroll(LinearLayout page) {
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setFillViewport(true);
         scroll.addView(page);
+        return scroll;
+    }
+
+    private View wrapHome(LinearLayout page) {
+        homeScroll = scroll(page);
         // the clock stays legible: Android 15 does not color its bar any more
         View clock = new View(this);
         clock.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -541,18 +654,18 @@ public final class MainActivity extends Activity {
             page.dispatchApplyWindowInsets(insets);
             return insets;
         });
-        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+        homeScroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
             if (!inSettings) {
                 leaves.setScrolled(y);
             }
             clock.setAlpha(Math.min(1, y / (float) dp(24)));
         });
-        both.addView(scroll);
+        both.addView(homeScroll);
         both.addView(clock, new FrameLayout.LayoutParams(-1, 0, Gravity.TOP));
         return both;
     }
 
-    /** The leaves go up with the main page, and the settings come from below. */
+    /** The leaves grow behind the settings, which come from below. */
     private void showSettings(boolean open) {
         if (open == inSettings) {
             return;
@@ -581,8 +694,8 @@ public final class MainActivity extends Activity {
         sliding.setInterpolator(new DecelerateInterpolator(2.4f));
         sliding.addUpdateListener(animator -> {
             float t = (float) animator.getAnimatedValue();
-            int height = getResources().getDisplayMetrics().heightPixels;
-            leaves.setScrolled(Math.round(t * height * 1.15f));
+            int height = leaves.getHeight();
+            leaves.setPagePosition(Math.round((1 - t) * homeScroll.getScrollY()), t);
             home.setTranslationY(-t * height * 0.25f);
             home.setAlpha(Math.max(0, 1 - t * 2.2f));
             settings.setTranslationY((1 - t) * height * 0.3f);
@@ -735,41 +848,47 @@ public final class MainActivity extends Activity {
     private void showList(List<Permission> permissions, int off, Map<String, String> macs, Set<String> connected,
                           String address) {
         list.removeAllViews();
-        list.addView(section("What your Mac can do", off == 0 ? "All on" : off + " off"));
         List<View> rows = new ArrayList<>();
         for (Permission permission : permissions) {
             rows.add(row(permission.icon, permission.title, permission.detail,
                     new Toggle(this, permission.on), permission.action));
         }
-        list.addView(group(rows));
+        LinearLayout last = group("What your Mac can do", off == 0 ? "All on" : off + " off", rows);
+        list.addView(margin(last, 0, 0));
         if (off > 0) {
-            list.addView(margin(text("If Android says \"Restricted setting\": open the details of the app, then its menu, "
-                    + "and allow the restricted settings.", 14, GRAY), 12, 2));
-            list.addView(link("Open the details of the app", () -> open(new Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())))));
+            last.addView(divider());
+            last.addView(note("If Android shows \"Restricted setting\", open App details and choose "
+                    + "\"Allow restricted settings\" from the menu."));
+            last.addView(row(R.drawable.ic_settings, "App details", "Open Android settings",
+                    image(R.drawable.ic_next, GRAY, 22, 0), () -> open(new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())))));
         }
         if (!macs.isEmpty()) {
-            list.addView(section("Your Macs", ""));
             List<View> computers = new ArrayList<>();
             for (Map.Entry<String, String> mac : macs.entrySet()) {
+                TextView forget = medium(text("Forget", 15, Palette.ACCENT));
+                forget.setBackground(shape(0xd9ffffff, 14));
+                forget.setPadding(dp(12), dp(7), dp(12), dp(7));
                 computers.add(row(R.drawable.ic_laptop, mac.getValue(),
                         connected.contains(mac.getKey()) ? "Connected" : "Not connected",
-                        medium(text("Forget", 15, Palette.ACCENT)), () -> forget(mac.getKey(), mac.getValue())));
+                        forget, () -> forget(mac.getKey(), mac.getValue())));
             }
-            boolean beside = wide && waiting == null && computers.size() % 2 == 1;
-            if (beside) {
+            if (waiting == null) {
                 computers.add(row(R.drawable.ic_code, "Pair another Mac", "Scan the code on it",
                         image(R.drawable.ic_next, GRAY, 22, 0), this::scan));
             }
-            list.addView(group(computers));
-            if (waiting == null && !beside) {
-                list.addView(link("Pair another Mac", this::scan));
+            last = group("Your Macs", "", computers);
+            if (waiting == null) {
+                last.addView(divider());
+                TextView paste = centered((TextView) link("Paste a code instead", this::paste));
+                paste.setMinimumHeight(dp(48));
+                last.addView(paste);
             }
+            list.addView(margin(last, 12, 0));
         }
         if (address != null && LinkService.port() != 0) {
-            TextView view = text("Address of this phone: " + address + ":" + LinkService.port(), 14, GRAY);
-            view.setPadding(dp(6), 0, 0, 0);
-            list.addView(margin(view, 10, 0));
+            last.addView(divider());
+            last.addView(note("Phone address: " + address + ":" + LinkService.port()));
         }
     }
 
@@ -834,8 +953,8 @@ public final class MainActivity extends Activity {
                     granted(Manifest.permission.POST_NOTIFICATIONS),
                     () -> ask(Manifest.permission.POST_NOTIFICATIONS)));
         }
-        if (Build.VERSION.SDK_INT >= 31 && Hotspot.exists(this)) {
-            list.add(new Permission(R.drawable.ic_bluetooth, "Bluetooth", "Ask for the hotspot without Wi-Fi",
+        if (Build.VERSION.SDK_INT >= 31 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+            list.add(new Permission(R.drawable.ic_bluetooth, "Bluetooth", "Nearby signal and hotspot requests",
                     Bluetooth.isAllowed(this), () -> ask(Bluetooth.PERMISSIONS)));
         }
         list.add(new Permission(R.drawable.ic_battery, "Stay connected", "Ignore the battery saver",
@@ -901,12 +1020,36 @@ public final class MainActivity extends Activity {
 
     private View section(String title, String detail) {
         LinearLayout line = new LinearLayout(this);
-        line.setPadding(dp(4), 0, dp(4), 0);
+        line.setPadding(dp(10), dp(8), dp(10), dp(6));
         TextView name = bold(text(title, 18, INK));
+        name.setAccessibilityHeading(true);
         line.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        line.addView(text(detail, 14, GRAY));
-        line.setGravity(Gravity.BOTTOM);
-        return margin(line, wide ? 14 : 24, 10);
+        if (!detail.isEmpty()) {
+            TextView status = medium(text(detail, 13, INK));
+            status.setBackground(shape(0xb8ffffff, 14));
+            status.setPadding(dp(10), dp(5), dp(10), dp(5));
+            LinearLayout.LayoutParams badge = new LinearLayout.LayoutParams(-2, -2);
+            badge.setMarginStart(dp(8));
+            line.addView(status, badge);
+        }
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        return line;
+    }
+
+    private View note(String value) {
+        TextView view = text(value, 14, GRAY);
+        view.setPadding(dp(10), dp(8), dp(12), dp(8));
+        return view;
+    }
+
+    private View divider() {
+        View line = new View(this);
+        line.setBackgroundColor(0x161d386f);
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, dp(1));
+        layout.setMarginStart(dp(10));
+        layout.setMarginEnd(dp(10));
+        line.setLayoutParams(layout);
+        return line;
     }
 
     /** It becomes smaller under the finger. */
@@ -933,9 +1076,9 @@ public final class MainActivity extends Activity {
         return shape;
     }
 
-    private GradientDrawable blue() {
+    private GradientDrawable primary(int color) {
         GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff2f66f5, Palette.ACCENT});
+                new int[]{color == DANGER ? 0xffbf3b4d : 0xff2f66f5, color});
         shape.setCornerRadius(dp(22));
         shape.setStroke(dp(1), 0x40ffffff);
         return shape;
@@ -959,17 +1102,25 @@ public final class MainActivity extends Activity {
 
     /** The main action, blue if it can be used. */
     private View button(int icon, String label, boolean blue, Runnable action) {
+        return button(icon, label, blue ? Palette.ACCENT : Color.TRANSPARENT, action);
+    }
+
+    private View button(int icon, String label, int accent, Runnable action) {
         LinearLayout view = new LinearLayout(this);
         view.setGravity(Gravity.CENTER);
-        int color = blue ? Color.WHITE : GRAY;
+        boolean primary = accent != Color.TRANSPARENT;
+        int color = primary ? Color.WHITE : GRAY;
         if (icon != 0) {
             view.addView(image(icon, color, 24, 0));
         }
         TextView name = medium(text(label, 17, color));
         name.setPadding(dp(icon == 0 ? 0 : 10), 0, 0, 0);
+        name.setGravity(Gravity.CENTER);
         view.addView(name);
-        view.setMinimumHeight(dp(wide ? 54 : 58));
-        press(view, blue ? blue() : shape(0x8cffffff, 22), 22, action);
+        view.setPadding(dp(8), dp(6), dp(8), dp(6));
+        view.setMinimumHeight(dp(wide ? 54 : 56));
+        press(view, primary ? primary(accent) : shape(0xb8ffffff, 22), 22, action);
+        describeButton(view, label);
         return margin(view, 0, 0);
     }
 
@@ -991,55 +1142,77 @@ public final class MainActivity extends Activity {
     }
 
     /** The rows on a glass, two by two on a wide screen. */
-    private LinearLayout group(List<View> rows) {
-        LinearLayout group = group();
+    private LinearLayout group(String title, String detail, List<View> rows) {
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setBackground(new Glass(leaves, group, dp(26), READING_PANE));
+        group.setPadding(dp(6), dp(6), dp(6), dp(6));
+        group.addView(section(title, detail));
         if (!wide) {
-            for (View row : rows) {
-                group.addView(row);
+            for (int i = 0; i < rows.size(); i++) {
+                if (i > 0) {
+                    group.addView(divider());
+                }
+                group.addView(rows.get(i));
             }
             return group;
         }
         for (int i = 0; i < rows.size(); i += 2) {
+            if (i > 0) {
+                group.addView(divider());
+            }
             LinearLayout line = new LinearLayout(this);
             line.setClipChildren(false);
-            line.addView(rows.get(i), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(rows.get(i), new LinearLayout.LayoutParams(0, -1, 1));
             LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
             second.setMarginStart(dp(16));
+            if (i + 1 < rows.size()) {
+                second.height = -1;
+            }
             line.addView(i + 1 < rows.size() ? rows.get(i + 1) : new View(this), second);
             group.addView(line);
         }
         return group;
     }
 
-    private LinearLayout group() {
-        LinearLayout group = new LinearLayout(this);
-        group.setOrientation(LinearLayout.VERTICAL);
-        group.setBackground(new Glass(leaves, group, dp(30), PANE));
-        group.setPadding(dp(6), dp(6), dp(6), dp(6));
-        return group;
-    }
-
     private View row(int icon, String title, String detail, View end, Runnable action) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(11), dp(12), dp(11));
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
         ImageView image = new ImageView(this);
         image.setImageResource(icon);
         image.setImageTintList(ColorStateList.valueOf(Palette.ACCENT));
-        image.setPadding(dp(11), dp(11), dp(11), dp(11));
-        image.setBackground(shape(0x1c174ae0, 14));
-        row.addView(image, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        image.setPadding(dp(9), dp(9), dp(9), dp(9));
+        image.setBackground(shape(0xa6ffffff, 14));
+        row.addView(image, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(dp(14), 0, dp(10), 0);
+        texts.setPaddingRelative(dp(12), 0, dp(8), 0);
         TextView name = text(title, 16, INK);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         texts.addView(name);
         texts.addView(text(detail, 14, GRAY));
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(end);
-        press(row, null, 24, action);
+        press(row, null, 18, action);
+        CharSequence endLabel = end instanceof TextView ? ((TextView) end).getText() : end.getContentDescription();
+        String description = title + ", " + detail;
+        describeButton(row, TextUtils.isEmpty(endLabel) ? description : description + ", " + endLabel);
         return row;
+    }
+
+    private void describeButton(LinearLayout view, String description) {
+        view.setContentDescription(description);
+        for (int i = 0; i < view.getChildCount(); i++) {
+            view.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(Button.class.getName());
+            }
+        });
     }
 
     /** A row of one line, where the height is short. */

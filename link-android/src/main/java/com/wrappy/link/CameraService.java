@@ -146,11 +146,13 @@ public final class CameraService extends Service {
         }
         PendingIntent stop = PendingIntent.getService(this, 0,
                 new Intent(this, CameraService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(this, LinkService.CHANNEL_SCREEN)
-                .setSmallIcon(R.drawable.ic_link)
+        Notification notification = LinkService.notificationBuilder(this, LinkService.CHANNEL_SCREEN)
                 .setContentTitle("Webcam of your Mac")
                 .setContentText("The camera is only on while an app of the Mac uses it")
                 .setOngoing(true)
+                .setShowWhen(false)
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE))
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
                 .build();
         microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;

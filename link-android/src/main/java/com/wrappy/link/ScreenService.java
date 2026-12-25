@@ -71,11 +71,13 @@ public final class ScreenService extends Service {
         }
         PendingIntent stop = PendingIntent.getService(this, 0,
                 new Intent(this, ScreenService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(this, LinkService.CHANNEL_SCREEN)
-                .setSmallIcon(R.drawable.ic_link)
+        Notification notification = LinkService.notificationBuilder(this, LinkService.CHANNEL_SCREEN)
                 .setContentTitle("Your Mac shows this screen")
                 .setContentText("Encrypted, only for the Mac you paired")
                 .setOngoing(true)
+                .setShowWhen(false)
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE))
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
                 .build();
         startForeground(2, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);

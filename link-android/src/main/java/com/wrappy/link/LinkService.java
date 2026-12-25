@@ -37,8 +37,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -73,11 +75,13 @@ public final class LinkService extends Service {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Main, Boolean> mains = new ConcurrentHashMap<>();
+    private final Set<Main> poseViewers = new HashSet<>(), nearbyViewers = new HashSet<>(); // main thread
     private final Map<Long, Uri> offers = new ConcurrentHashMap<>();
     private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     private final AtomicBoolean showing = new AtomicBoolean();
     private Phone phone;
     private Bluetooth bluetooth;
+    private PhonePresence presence;
     private volatile ServerSocket server;
     private NsdManager.RegistrationListener registration;
     private WifiManager.WifiLock wifiLock;
@@ -193,12 +197,18 @@ public final class LinkService extends Service {
         return service != null && service.phone.isRinging();
     }
 
+    /** Base builder for all app notifications, using the logo and brand accent color. */
+    static Notification.Builder notificationBuilder(Context context, String channel) {
+        return new Notification.Builder(context, channel)
+                .setSmallIcon(R.drawable.ic_logo)
+                .setColor(Palette.ACCENT);
+    }
+
     /** Ask the user to open something, when it can not be done from the background. */
     static void ask(Context context, Intent intent, String label) {
         PendingIntent pending = PendingIntent.getActivity(context, (int) ids.incrementAndGet(), intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
-        context.getSystemService(NotificationManager.class).notify(10, new Notification.Builder(context, CHANNEL_ASK)
-                .setSmallIcon(R.drawable.ic_link)
+        context.getSystemService(NotificationManager.class).notify(10, notificationBuilder(context, CHANNEL_ASK)
                 .setContentTitle("From your Mac")
                 .setContentText(label)
                 .setContentIntent(pending)
@@ -220,6 +230,8 @@ public final class LinkService extends Service {
         active = this;
         phone = new Phone(this);
         bluetooth = new Bluetooth(this, phone.hotspot);
+        presence = new PhonePresence(this, message -> poseViewers.forEach(main -> main.send(message, true)),
+                message -> nearbyViewers.forEach(main -> main.send(message)));
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Connection",
                 NotificationManager.IMPORTANCE_MIN));
@@ -265,6 +277,10 @@ public final class LinkService extends Service {
         active = null;
         phone.ring(false);
         bluetooth.close();
+        poseViewers.clear();
+        nearbyViewers.clear();
+        presence.motion(false);
+        presence.stopNearby();
         phone.hotspot.close();
         unregisterReceiver(batteryReceiver);
         if (registration != null) {
@@ -281,20 +297,52 @@ public final class LinkService extends Service {
         return !mains.isEmpty();
     }
 
+    private void watchPose(Main main, boolean on) {
+        if (on && active == this && mains.containsKey(main)) {
+            poseViewers.add(main);
+        } else {
+            poseViewers.remove(main);
+        }
+        presence.motion(!poseViewers.isEmpty());
+    }
+
+    private void watchNearby(Main main, boolean on) {
+        if (!on || active != this || !mains.containsKey(main)) {
+            if (nearbyViewers.remove(main) && nearbyViewers.isEmpty()) {
+                presence.stopNearby();
+            }
+            return;
+        }
+        boolean first = nearbyViewers.isEmpty();
+        nearbyViewers.add(main);
+        if (first) {
+            presence.startNearby();
+        } else if (presence.nearby() != null) {
+            main.send(presence.nearby());
+        }
+    }
+
     private void background(Runnable action) {
         new Thread(action, "wrappy-task").start();
     }
 
     private Notification notification() {
         Map<String, String> macs = Identity.macs(this);
-        String text = "Ready for your Mac";
+        String title = "Ready for your Mac";
+        String detail = "Waiting on Wi-Fi or Bluetooth";
         for (Main main : mains.keySet()) {
-            text = "Connected to " + macs.getOrDefault(main.mac, "your Mac");
+            title = "Connected to " + macs.getOrDefault(main.mac, "your Mac");
+            detail = "Encrypted link · Tap to open";
         }
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle(phone.isRinging() ? "Your Mac is looking for this phone" : text)
+        if (phone.isRinging()) {
+            title = "Your Mac is looking for this phone";
+            detail = "Tap Stop ringing to silence";
+        }
+        Notification.Builder builder = notificationBuilder(this, CHANNEL)
+                .setContentTitle(title)
+                .setContentText(detail)
                 .setOngoing(true)
+                .setShowWhen(false)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE));
         if (phone.isRinging()) {
@@ -822,6 +870,7 @@ public final class LinkService extends Service {
         private final OutputStream out;
         // so that a slow network does not block the phone
         private final ExecutorService writer = Executors.newSingleThreadExecutor();
+        private final AtomicBoolean posePending = new AtomicBoolean();
 
         Main(String mac, SSLSocket socket, OutputStream out) {
             this.mac = mac;
@@ -830,16 +879,29 @@ public final class LinkService extends Service {
         }
 
         void send(JSONObject message) {
+            send(message, false);
+        }
+
+        void send(JSONObject message, boolean pose) {
+            if (pose && !posePending.compareAndSet(false, true)) {
+                return;
+            }
             try {
                 writer.execute(() -> {
                     try {
                         writeLine(out, message);
                     } catch (IOException e) {
                         close();
+                    } finally {
+                        if (pose) {
+                            posePending.set(false);
+                        }
                     }
                 });
             } catch (java.util.concurrent.RejectedExecutionException e) {
-                // closed
+                if (pose) {
+                    posePending.set(false);
+                }
             }
         }
 
@@ -873,6 +935,10 @@ public final class LinkService extends Service {
                 }
             } finally {
                 mains.remove(this);
+                handler.post(() -> {
+                    watchPose(this, false);
+                    watchNearby(this, false);
+                });
                 writer.shutdown();
                 changed();
             }
@@ -887,6 +953,15 @@ public final class LinkService extends Service {
                 case "mac-status":
                     status = message;
                     tellListeners();
+                    break;
+                case "watch-pose":
+                    handler.post(() -> watchPose(this, message.optBoolean("on")));
+                    break;
+                case "watch-nearby":
+                    handler.post(() -> watchNearby(this, message.optBoolean("on")));
+                    break;
+                case "phone-signal":
+                    send(Json.of("type", "phone-signal", "wifiRssi", phone.wifiRssi()));
                     break;
                 case "clipboard":
                     setClipboard(message.getString("text"));

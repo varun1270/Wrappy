@@ -354,7 +354,7 @@ link_phone3d_set_screen(struct link_phone3d *phone, const uint8_t *pixels,
 
 bool
 link_phone3d_draw(struct link_phone3d *phone, int width, int height, int margin,
-                  float yaw, float pitch, float light, uint8_t *pixels) {
+                  float yaw, float pitch, float roll, bool local_pitch, float light, uint8_t *pixels) {
     SDL_Renderer *renderer = phone->renderer;
     SDL_Texture *target = phone->target;
     if (!target || target->w != width || target->h != height) {
@@ -378,8 +378,11 @@ link_phone3d_draw(struct link_phone3d *phone, int width, int height, int margin,
     sc_phone3d_layout(&phone->phone, viewport, content);
     phone->phone.center_x += margin;
     phone->phone.center_y += margin;
+    phone->phone.render_margin = margin;
     phone->phone.yaw = yaw;
     phone->phone.pitch = pitch;
+    phone->phone.roll = roll;
+    phone->phone.local_pitch = local_pitch;
     phone->phone.flash_light = light;
 
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);

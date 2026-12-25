@@ -81,7 +81,10 @@ private struct Lock<Content: View>: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: size.width * 0.34) // for the camera
             HStack(spacing: 4) {
-                if phone?.connected == true { Image(systemName: "wifi").font(.system(size: 9.5, weight: .bold)) }
+                if let phone, phone.connected {
+                    Image(systemName: "wifi", variableValue: phone.wifiRssi.map { WiFiReading(rssi: $0).symbolValue })
+                        .font(.system(size: 9.5, weight: .bold))
+                }
                 if let phone, phone.connected, let level = phone.battery { Battery(level: level, charging: phone.charging) }
             }.frame(maxWidth: .infinity, alignment: .trailing)
         }.font(.system(size: 9.5, weight: .semibold)).padding(.horizontal, bar.side)

@@ -41,6 +41,9 @@ struct sc_phone3d {
 
     float yaw; // radians, around the vertical axis
     float pitch; // radians, around the horizontal axis
+    float roll; // radians, around the screen normal
+    bool local_pitch; // tilt about the phone's horizontal axis before turning
+    float render_margin; // space around the viewport reserved for shadows and glow
 
     enum sc_phone3d_drag drag;
     enum sc_phone3d_part pressed; // side button being held

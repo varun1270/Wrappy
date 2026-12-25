@@ -75,35 +75,38 @@ final class Glass extends Drawable {
 
     @Override
     public void draw(Canvas canvas) {
-        if (leaves.getBlurred() == null) {
+        rect.set(getBounds());
+        if (rect.isEmpty()) {
             return;
         }
-        if (bitmap != leaves.getBlurred()) {
-            bitmap = leaves.getBlurred();
+        float round = Math.min(radius, Math.min(rect.width(), rect.height()) / 2);
+        Bitmap blurred = leaves.getBlurred();
+        if (blurred != null && bitmap != blurred) {
+            bitmap = blurred;
             back = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             if (Build.VERSION.SDK_INT >= 33) {
                 back.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
             }
         }
-        view.getLocationInWindow(here);
-        leaves.getLocationInWindow(there);
-        float x = here[0] - there[0];
-        float y = here[1] - there[1];
-        rect.set(getBounds());
-        float round = Math.min(radius, Math.min(rect.width(), rect.height()) / 2);
-        if (Build.VERSION.SDK_INT >= 33) {
-            drawLens(canvas, x, y, round);
-            return;
+        if (back != null) {
+            view.getLocationOnScreen(here); // a dialog has its own window
+            leaves.getLocationOnScreen(there);
+            float x = here[0] - there[0];
+            float y = here[1] - there[1];
+            if (Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated()) {
+                drawLens(canvas, x, y, round);
+                return;
+            }
+            matrix.setScale(LeavesView.SCALE, LeavesView.SCALE);
+            matrix.postTranslate(-x, -y);
+            back.setLocalMatrix(matrix);
+            paint.setFilterBitmap(true);
+            paint.setShader(back);
+            canvas.drawRoundRect(rect, round, round, paint);
         }
-        matrix.setScale(LeavesView.SCALE, LeavesView.SCALE);
-        matrix.postTranslate(-x, -y);
-        back.setLocalMatrix(matrix);
-        paint.setFilterBitmap(true);
-        paint.setShader(back);
-        canvas.drawRoundRect(rect, round, round, paint);
         over.setStyle(Paint.Style.FILL);
         over.setShader(null);
-        over.setColor(tint);
+        over.setColor(back == null ? tint | 0xff000000 : tint);
         canvas.drawRoundRect(rect, round, round, over);
         over.setStyle(Paint.Style.STROKE);
         over.setStrokeWidth(1.5f * dp);

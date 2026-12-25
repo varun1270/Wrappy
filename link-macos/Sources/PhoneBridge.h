@@ -49,6 +49,6 @@ link_phone3d_get_screen_ratio(const char *model);
 // to 1.
 bool
 link_phone3d_draw(struct link_phone3d *phone, int width, int height, int margin,
-                  float yaw, float pitch, float light, uint8_t *pixels);
+                  float yaw, float pitch, float roll, bool local_pitch, float light, uint8_t *pixels);
 
 #endif

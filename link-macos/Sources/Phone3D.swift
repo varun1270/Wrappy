@@ -62,6 +62,8 @@ struct Phone3D: NSViewRepresentable {
         var connected = false, ringing = false, torch = false
         /// Changes when a notification arrives.
         var latest: String?
+        var pose: PhonePresence.Pose?
+        var proximity: Double?
     }
 
     let state: State
@@ -114,12 +116,17 @@ final class Phone3DView: NSView {
     private var choice: PhoneLook.Choice?
     private var shown: CGImage?
     private var drawn = CGPoint.zero // the angles of the last drawing
+    private var drawnRoll: CGFloat = 0
 
     // angles: x turns it around the vertical axis, y around the horizontal one
     private var angle = CGPoint(x: -2.4, y: 0.25), speed = CGPoint.zero, lean = CGPoint.zero
     private var side: CGFloat = 0 // the half turns: an odd number shows its back
+    private var trackedYaw: CGFloat?
+    private var trackedRoll: CGFloat?
     private var dragged: CGFloat = 0, dragging = false, lastDrag: TimeInterval = 0
     private var size: CGFloat = 0.8, sizeSpeed: CGFloat = 0
+    private var positionX: CGFloat = 0
+    private var poseRoll: CGFloat = 0
     private var light: CGFloat = 0 // of the flash
 
     init() {
@@ -169,11 +176,29 @@ final class Phone3DView: NSView {
         guard new != state else { return }
         let old = state
         state = new
-        if new.torch != (old?.torch ?? false) { side = new.torch ? 1 : 0 } // look at the flash
+        if let yaw = trackingPose?.yaw(near: trackedYaw ?? angle.x - side * .pi) {
+            trackedYaw = yaw
+        } else if let yaw = trackedYaw {
+            side += 2 * (yaw / (2 * .pi)).rounded()
+            trackedYaw = nil
+        }
+        if let pose = trackingPose {
+            if let roll = pose.roll(near: trackedRoll ?? poseRoll) { trackedRoll = roll }
+        } else {
+            trackedRoll = nil
+            poseRoll = poseRoll.remainder(dividingBy: 2 * .pi)
+        }
+        if new.torch != (old?.torch ?? false) { // look at the flash using the shortest turn
+            let facing: CGFloat = new.torch ? 1 : 0
+            let offset = (trackedYaw ?? 0) + facing * .pi
+            side = facing + 2 * ((angle.x - offset) / (2 * .pi)).rounded()
+        }
         if new.connected && old?.connected == false { angle.x -= 2 * .pi } // a full turn, to say hello
-        if let latest = new.latest, let old, latest != old.latest, new.connected { speed.y += 1.6 }
+        if let latest = new.latest, let old, latest != old.latest, new.connected, trackingPose == nil { speed.y += 1.6 }
         move()
     }
+
+    private var trackingPose: PhonePresence.Pose? { state?.torch == true ? nil : state?.pose }
 
     private static func context(_ width: Int, _ height: Int, _ data: UnsafeMutableRawPointer?) -> CGContext? {
         CGContext(data: data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 4 * width,
@@ -205,11 +230,14 @@ final class Phone3DView: NSView {
         busy = true
         changed = false
         drawn = angle
+        drawnRoll = poseRoll
         let yaw = Float(angle.x.remainder(dividingBy: 2 * .pi)), pitch = Float(angle.y), light = Float(light)
+        let roll = Float(poseRoll.remainder(dividingBy: 2 * .pi))
+        let localPitch = trackingPose != nil
         Self.queue.async { [weak self, drawing] in
             var image: CGImage?
             if let phone = drawing.phone, let context = Self.context(width, height, nil), let data = context.data,
-               link_phone3d_draw(phone, Int32(width), Int32(height), Int32(margin), yaw, pitch, light,
+               link_phone3d_draw(phone, Int32(width), Int32(height), Int32(margin), yaw, pitch, roll, localPitch, light,
                                  data.assumingMemoryBound(to: UInt8.self)) {
                 image = context.makeImage()
             }
@@ -248,6 +276,8 @@ final class Phone3DView: NSView {
         if still {
             angle = target
             (speed, size, light) = (.zero, 1, state?.torch == true ? 1 : 0)
+            positionX = 0
+            poseRoll = 0
             place()
         } else if link == nil, window != nil {
             last = 0
@@ -266,7 +296,15 @@ final class Phone3DView: NSView {
 
     private var target: CGPoint {
         let away: CGFloat = state?.connected == true ? 0 : 0.2
-        return CGPoint(x: side * .pi + Self.rest.x + away + lean.x * 0.22, y: Self.rest.y + lean.y * 0.14)
+        guard let pose = trackingPose else {
+            return CGPoint(x: side * .pi + Self.rest.x + away + lean.x * 0.22, y: Self.rest.y + lean.y * 0.14)
+        }
+        return CGPoint(x: side * .pi + (trackedYaw ?? 0), y: pose.displayPitch)
+    }
+
+    private var targetSize: CGFloat {
+        let resting = state?.proximity.map { 0.93 + $0 * 0.13 } ?? 1
+        return resting + (dragging ? 0.035 : 0)
     }
 
     @objc private func step(_ link: CADisplayLink) {
@@ -274,25 +312,37 @@ final class Phone3DView: NSView {
         let elapsed = last == 0 ? 1 / 120 : min(now - last, 0.05)
         var left = elapsed
         last = now
+        let destination = target
+        let goalSize = targetSize
+        let pose = trackingPose
+        let goalPosition = (pose?.lean ?? 0) * 8
+        let goalRoll = trackedRoll ?? 0
+        let stiffness = CGPoint(x: pose == nil ? 46 : 120, y: pose == nil ? 60 : 120)
+        let damping = CGPoint(x: pose == nil ? 9.6 : 22, y: pose == nil ? 10 : 22)
         while left > 0 { // small steps, so that it is the same at any frame rate
             let dt = CGFloat(min(left, 1 / 240))
-            left -= 1 / 240
+            left -= Double(dt)
             if !dragging {
-                speed.x += ((target.x - angle.x) * 46 - speed.x * 9.6) * dt
-                speed.y += ((target.y - angle.y) * 60 - speed.y * 10) * dt
+                speed.x += ((destination.x - angle.x) * stiffness.x - speed.x * damping.x) * dt
+                speed.y += ((destination.y - angle.y) * stiffness.y - speed.y * damping.y) * dt
                 angle.x += speed.x * dt
                 angle.y += speed.y * dt
             }
-            sizeSpeed += ((dragging ? 1.035 : 1) - size) * 130 * dt - sizeSpeed * 15 * dt
+            sizeSpeed += ((goalSize - size) * 85 - sizeSpeed * 17) * dt
             size += sizeSpeed * dt
         }
         let lit: CGFloat = state?.torch == true ? 1 : 0
+        let blend = 1 - exp(-CGFloat(elapsed) * 7)
+        positionX += (goalPosition - positionX) * blend
+        poseRoll += (goalRoll - poseRoll) * blend
         light += (lit - light) * min(1, CGFloat(elapsed) * 7)
         if abs(lit - light) < 0.01 { light = lit }
         let ringing = state?.ringing == true
         place(roll: ringing && sin(now * 5) > -0.2 ? CGFloat(sin(now * 46)) * 0.035 : 0)
         let moving = abs(speed.x) + abs(speed.y) + abs(sizeSpeed) > 0.004 || light != lit
-            || abs(target.x - angle.x) + abs(target.y - angle.y) > 0.004
+            || abs(destination.x - angle.x) + abs(destination.y - angle.y) + abs(goalSize - size) > 0.004
+            || abs(goalPosition - positionX) > 0.2
+            || abs(goalRoll - poseRoll) > 0.002
         if !dragging && !ringing && !moving {
             link.invalidate()
             self.link = nil
@@ -301,12 +351,15 @@ final class Phone3DView: NSView {
     }
 
     private func place(roll: CGFloat = 0) {
+        let lift = (size - 1) * 25
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        picture.setAffineTransform(CGAffineTransform(rotationAngle: roll).scaledBy(x: size, y: size))
+        picture.setAffineTransform(CGAffineTransform(translationX: positionX, y: lift)
+            .rotated(by: roll).scaledBy(x: size, y: size))
         CATransaction.commit()
         // the end of a movement is too slow to be seen in every frame
-        if link == nil || abs(angle.x - drawn.x) + abs(angle.y - drawn.y) > 0.003 || (light > 0 && light < 1) { draw() }
+        if link == nil || abs(angle.x - drawn.x) + abs(angle.y - drawn.y) + abs(poseRoll - drawnRoll) > 0.003
+            || (light > 0 && light < 1) { draw() }
     }
 
     // MARK: The mouse
@@ -326,12 +379,12 @@ final class Phone3DView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         lean = CGPoint(x: point.x / max(1, bounds.width) * 2 - 1, y: 1 - point.y / max(1, bounds.height) * 2)
-        move()
+        if trackingPose == nil { move() }
     }
 
     override func mouseExited(with event: NSEvent) {
         lean = .zero
-        move()
+        if trackingPose == nil { move() }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -359,14 +412,17 @@ final class Phone3DView: NSView {
         dragging = false
         if event.timestamp - lastDrag > 0.08 { speed = .zero } // it was held
         if dragged < 4 {
-            if side.truncatingRemainder(dividingBy: 2) != 0 { side = 0; unwind() } else if state?.connected == true { open() }
+            if side.truncatingRemainder(dividingBy: 2) != 0 {
+                side = 0
+                let front = target.x
+                angle.x = front + (angle.x - front).remainder(dividingBy: 2 * .pi)
+            } else if state?.connected == true { open() }
         } else {
             // it continues, up to the nearest side
-            side = ((angle.x - Self.rest.x + speed.x * 0.22) / .pi).rounded()
+            let front = target.x - side * .pi
+            side = ((angle.x - front + speed.x * 0.22) / .pi).rounded()
         }
         move()
     }
 
-    // go back without all the turns made by the user
-    private func unwind() { angle.x = angle.x.truncatingRemainder(dividingBy: 2 * .pi) }
 }

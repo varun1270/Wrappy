@@ -5,6 +5,9 @@ struct PhoneStage: View {
     @ObservedObject var model: Model
     @ObservedObject var phone: Phone
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("followPhoneMotion") private var followMotion = true
+    @AppStorage("showPhoneProximity") private var trackNearby = false
     @State private var screen: CGImage?
     @ObservedObject private var look = PhoneLook.shared
 
@@ -13,7 +16,8 @@ struct PhoneStage: View {
     /// The screen of the model is drawn again only when it changes.
     private var content: [String] {
         [phone.connected ? "on" : "off", phone.mirroring ? "open" : "", phone.waitingForConsent ? "waiting" : "",
-         "\(phone.battery ?? -1)", phone.media["title"] as? String ?? "",
+         "\(phone.battery ?? -1)", "\(phone.wifiRssi.map { WiFiReading(rssi: $0).symbolValue } ?? -1)",
+         phone.media["title"] as? String ?? "",
          active.map { "\($0.name)\(Int($0.progress * 50))" } ?? ""]
             + phone.notifications.prefix(3).map(\.id) + [look.choice.model]
     }
@@ -21,8 +25,8 @@ struct PhoneStage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Phone3D(state: .init(connected: phone.connected, ringing: phone.ringing, torch: phone.torch,
-                                     latest: phone.notifications.first?.id), screen: screen, open: toggle)
+                TrackedPhone(presence: phone.presence, state: .init(connected: phone.connected, ringing: phone.ringing,
+                    torch: phone.torch, latest: phone.notifications.first?.id), screen: screen, open: toggle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.bottom, 14)
                 dock.padding(.trailing, 16)
@@ -41,10 +45,14 @@ struct PhoneStage: View {
                                   : battery > 60 ? "battery.100percent" : battery > 20 ? "battery.50percent"
                                   : "battery.25percent").contentTransition(.numericText())
                         }
+                        SignalControl(presence: phone.presence, followMotion: $followMotion, trackNearby: $trackNearby)
                     } else {
                         Label("Looking for it on this Wi-Fi", systemImage: "wifi").symbolEffect(.variableColor.iterative)
                     }
                 }.font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim).padding(.horizontal, 24)
+                if phone.connected && trackNearby && active == nil {
+                    ProximityReadout(presence: phone.presence)
+                }
             }
             Button(action: toggle) {
                 HStack(spacing: 9) {
@@ -72,6 +80,18 @@ struct PhoneStage: View {
         .animation(.smooth(duration: 0.3), value: phone.waitingForConsent)
         .animation(.smooth(duration: 0.4), value: phone.connected)
         .onChange(of: content, initial: true) { draw() }
+        .onChange(of: [phone.connected, followMotion, trackNearby, reduceMotion], initial: true) {
+            phone.watchPresence(motion: phone.connected && followMotion && !reduceMotion,
+                                nearby: phone.connected && trackNearby)
+        }
+        .onDisappear { phone.watchPresence(motion: false, nearby: false) }
+        .task(id: phone.connected) {
+            guard phone.connected else { return }
+            while !Task.isCancelled {
+                phone.send(["type": "phone-signal"])
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in draw() }
         .task(id: content) { loadImages() }
     }
@@ -144,6 +164,89 @@ struct PhoneStage: View {
                 }
                 .animation(.spring(duration: 0.4, bounce: 0.35), value: lit)
         }.buttonStyle(Pressable(radius: 20)).help(label).accessibilityLabel(label)
+    }
+}
+
+private struct TrackedPhone: View {
+    @ObservedObject var presence: PhonePresence
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var state: Phone3D.State
+    let screen: CGImage?
+    let open: () -> Void
+
+    var body: some View {
+        var model = state
+        model.pose = reduceMotion ? nil : presence.pose
+        model.proximity = reduceMotion ? nil : presence.proximity
+        return Phone3D(state: model, screen: screen, open: open)
+    }
+}
+
+private struct ProximityReadout: View {
+    @ObservedObject var presence: PhonePresence
+
+    var body: some View {
+        Label(presence.proximityLabel, systemImage: "wave.3.right")
+            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
+            .accessibilityLabel("Estimated proximity: \(presence.proximityLabel)")
+    }
+}
+
+private struct SignalControl: View {
+    @ObservedObject var presence: PhonePresence
+    @Binding var followMotion: Bool
+    @Binding var trackNearby: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    private var wifi: WiFiReading? { presence.wifi.map { WiFiReading(rssi: $0) } }
+
+    var body: some View {
+        Button { expanded.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "wifi", variableValue: wifi?.symbolValue)
+                Text(wifi.map { "\($0.rssi)\u{202f}dBm" } ?? "Signal")
+                    .monospacedDigit().fixedSize().contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: wifi?.rssi)
+            }.padding(.horizontal, 8).frame(minHeight: 26)
+        }
+        .buttonStyle(Pressable(radius: 8, fill: Theme.chip))
+        .help("Phone signal and proximity")
+        .accessibilityLabel(wifi.map { "Phone Wi-Fi, \($0.strength), \($0.rssi) dBm" } ?? "Phone signal and proximity")
+        .sheet(isPresented: $expanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                Heading(text: "Signal & proximity")
+                row("Phone Wi-Fi", wifi.map { "\($0.strength) · \($0.rssi) dBm" } ?? "Unavailable",
+                    icon: "wifi", value: wifi?.symbolValue)
+                let strength = presence.signal.map { " · \($0) dBm" } ?? ""
+                row("Relative proximity", presence.proximityLabel + strength, icon: "wave.3.right")
+                Divider()
+                Toggle("Follow phone movement", isOn: $followMotion).disabled(reduceMotion)
+                Toggle("Use Bluetooth proximity", isOn: $trackNearby)
+                Text("Bluetooth estimates proximity from signal strength.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                HStack {
+                    if presence.nearby == .permission {
+                        Button("Allow Bluetooth") { presence.allowBluetooth() }
+                    }
+                    Spacer()
+                    Button("Done") { expanded = false }.keyboardShortcut(.defaultAction)
+                }
+            }.padding(20).frame(width: 310, height: 268)
+        }
+    }
+
+    private func row(_ title: String, _ detail: String, icon: String, value: Double? = nil) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon, variableValue: value)
+                .font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            }
+        }.accessibilityElement(children: .combine)
     }
 }
 

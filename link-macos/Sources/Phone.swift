@@ -69,6 +69,7 @@ final class Phone: ObservableObject, Identifiable {
     var id: String { saved.fingerprint }
     var battery: Int? { (status["battery"] as? Int).flatMap { $0 >= 0 ? $0 : nil } }
     var charging: Bool { status["charging"] as? Bool ?? false }
+    var wifiRssi: Int? { status["wifiRssi"] as? Int }
     var ringing: Bool { status["ringing"] as? Bool ?? false }
     var media: JSON { status["media"] as? JSON ?? [:] }
     var hasPen: Bool { status["pen"] as? Bool ?? false }
@@ -88,6 +89,7 @@ final class Phone: ObservableObject, Identifiable {
     var onReceived: (URL) -> Void = { _ in }
 
     let camera: PhoneCamera
+    let presence = PhonePresence()
     private var cameraChanges: AnyCancellable?
     private let identity: MacIdentity
     private var main: Connection?
@@ -135,6 +137,7 @@ final class Phone: ObservableObject, Identifiable {
             self?.onChange()
         }
         cameraChanges = self.camera.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        presence.requestNearby = { [weak self] enabled in self?.send(["type": "watch-nearby", "on": enabled]) }
     }
 
     // MARK: Connection
@@ -197,6 +200,7 @@ final class Phone: ObservableObject, Identifiable {
     func disconnect() {
         main?.close()
         main = nil
+        presence.reset()
         mirror?.stop()
         requests.values.forEach { $0(["error": "The phone is not connected"]) }
         requests = [:]
@@ -223,6 +227,16 @@ final class Phone: ObservableObject, Identifiable {
         main?.send(message)
     }
 
+    func watchPresence(motion: Bool, nearby: Bool) {
+        if presence.followsMotion != motion {
+            presence.follow(motion)
+            send(["type": "watch-pose", "on": motion])
+        }
+        if presence.tracksNearby != nearby {
+            presence.track(nearby)
+        }
+    }
+
     func request(_ what: String, _ values: JSON = [:], _ handler: @escaping (JSON) -> Void) {
         guard connected else { return handler(["error": "The phone is not connected"]) }
         lastRequest += 1
@@ -241,6 +255,13 @@ final class Phone: ObservableObject, Identifiable {
             onChange()
         case "status":
             status = message
+            presence.receiveWiFi(message)
+        case "phone-signal":
+            presence.receiveWiFi(message)
+        case "phone-pose":
+            presence.receivePose(message)
+        case "phone-nearby":
+            presence.receiveBeacon(message["service"] as? String)
         case "notification":
             guard let notification = PhoneNotification(message) else { return }
             let known = notifications.first { $0.id == notification.id }

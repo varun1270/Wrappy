@@ -72,7 +72,8 @@ final class LeavesView extends View implements SensorEventListener {
     private long last;
     private float since; // the last change of state, in seconds
     private int scrolled;
-    private int blurredAt = -1; // scrolled, for the blurred copy
+    private float raised; // from 0 to 1
+    private boolean moved = true; // the page, since the blurred copy
     private int frame;
 
     // springs: each leaf has its own, so that they follow each other
@@ -168,12 +169,42 @@ final class LeavesView extends View implements SensorEventListener {
 
     /** The leaves move with the page, so that its texts are never over them. */
     void setScrolled(int scrolled) {
+        setPagePosition(scrolled, raised);
+    }
+
+    /** Settings raises the leaves behind its glass panes. */
+    void setPagePosition(int scrolled, float raised) {
+        if (scrolled == this.scrolled && raised == this.raised) {
+            return;
+        }
+        moved = true;
         this.scrolled = scrolled;
+        this.raised = raised;
         invalidate();
+    }
+
+    /** The panes are not where they were: they are in front of something else. */
+    void refreshGlass() {
+        for (int i = glasses.size() - 1; i >= 0; --i) {
+            Glass glass = glasses.get(i).get();
+            if (glass == null) {
+                glasses.remove(i);
+            } else {
+                glass.invalidateSelf();
+            }
+        }
     }
 
     Bitmap getBlurred() {
         return blurred;
+    }
+
+    float leanX() {
+        return leanX;
+    }
+
+    float leanY() {
+        return leanY;
     }
 
     void resume() {
@@ -217,6 +248,7 @@ final class LeavesView extends View implements SensorEventListener {
 
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        moved = true;
         porcelain = new LinearGradient(0, 0, 0, Math.max(1, h), 0xfffdfdff, 0xffdfe5f5, Shader.TileMode.CLAMP);
         light.setShader(new RadialGradient(0, 0, 1, new int[]{0x6689b4ff, 0x2e9fc2ff, 0x00b9d2ff},
                 new float[]{0, 0.5f, 1}, Shader.TileMode.CLAMP));
@@ -274,8 +306,8 @@ final class LeavesView extends View implements SensorEventListener {
 
         drawLeaves(canvas, pictures, t);
         // what is behind the glass is blurred: a third of the frames are enough, unless the page moves
-        if (++frame % 3 == 0 || scrolled != blurredAt || !animated) {
-            blurredAt = scrolled;
+        if (++frame % 3 == 0 || moved || !animated) {
+            moved = false;
             drawBlurred(t);
         }
         if (!animated || scrolled > getHeight()) {
@@ -291,15 +323,7 @@ final class LeavesView extends View implements SensorEventListener {
         drawLeaves(canvas, thumbnails, t);
         canvas.restore();
         blur();
-
-        for (int i = glasses.size() - 1; i >= 0; --i) {
-            Glass glass = glasses.get(i).get();
-            if (glass == null) {
-                glasses.remove(i);
-            } else {
-                glass.invalidateSelf();
-            }
-        }
+        refreshGlass();
     }
 
     private void drawLeaves(Canvas canvas, Bitmap[] bitmaps, float t) {
@@ -319,6 +343,7 @@ final class LeavesView extends View implements SensorEventListener {
             x = -0.045f * unit;
             y = h + 0.396f * unit - scrolled * (1 + 0.5f * unit / h);
         }
+        size *= 1 + 0.5f * raised;
 
         canvas.save();
         canvas.translate(w * 0.62f + leanX * size * 0.05f, h * 0.36f - scrolled);

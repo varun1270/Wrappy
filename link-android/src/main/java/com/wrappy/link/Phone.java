@@ -27,7 +27,11 @@ import android.media.RingtoneManager;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
@@ -86,7 +90,7 @@ final class Phone {
             charging = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
         }
         StatFs storage = new StatFs(Environment.getDataDirectory().getPath());
-        return Json.of("type", "status", "battery", level, "charging", charging,
+        return Json.of("type", "status", "battery", level, "charging", charging, "wifiRssi", wifiRssi(),
                 "free", storage.getAvailableBytes(), "total", storage.getTotalBytes(),
                 "ringing", ringing != null, "media", media(),
                 "pen", hasPen(),
@@ -99,6 +103,18 @@ final class Phone {
                         "sound", context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED),
                 "mirroring", ScreenService.get() != null);
+    }
+
+    Integer wifiRssi() {
+        ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities network = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+        if (network == null || !network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return null;
+        }
+        WifiInfo wifi = network.getTransportInfo() instanceof WifiInfo ? (WifiInfo) network.getTransportInfo()
+                : context.getSystemService(WifiManager.class).getConnectionInfo();
+        int rssi = wifi == null ? 0 : wifi.getRssi();
+        return rssi >= -126 && rssi < 0 ? rssi : null;
     }
 
     private static boolean hasPen() {

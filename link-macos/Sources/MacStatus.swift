@@ -65,7 +65,9 @@ final class MacStatus {
         if let volume { message["volume"] = Double(volume) }
         if let battery = Self.battery() {
             message["battery"] = battery.level
-            message["charging"] = battery.charging
+            message["charging"] = battery.pluggedIn // Older phones use this field for external power.
+            if let charging = battery.charging { message["batteryIsCharging"] = charging }
+            if let minutes = battery.minutes { message["batteryMinutes"] = minutes }
         }
         return message
     }
@@ -138,7 +140,7 @@ final class MacStatus {
 
     // MARK: Battery
 
-    private static func battery() -> (level: Int, charging: Bool)? {
+    private static func battery() -> (level: Int, pluggedIn: Bool, charging: Bool?, minutes: Int?)? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in sources {
@@ -146,7 +148,12 @@ final class MacStatus {
                   values[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
                   let level = values[kIOPSCurrentCapacityKey] as? Int,
                   let max = values[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
-            return (level * 100 / max, values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
+            let pluggedIn = values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+            let charging = values[kIOPSIsChargingKey] as? Bool
+            let minutes = pluggedIn
+                ? (charging == true ? values[kIOPSTimeToFullChargeKey] as? Int : nil)
+                : values[kIOPSTimeToEmptyKey] as? Int
+            return (level * 100 / max, pluggedIn, charging, minutes.flatMap { $0 > 0 ? $0 : nil })
         }
         return nil
     }

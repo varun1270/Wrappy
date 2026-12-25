@@ -373,10 +373,10 @@ get_fit_factor(const struct sc_phone3d *phone, const float m[3][3]) {
     // the center is at the middle of the window
     float factor = 1;
     if (max_x > 0) {
-        factor = fminf(factor, 0.98f * phone->center_x / max_x);
+        factor = fminf(factor, 0.98f * (phone->center_x - phone->render_margin) / max_x);
     }
     if (max_y > 0) {
-        factor = fminf(factor, 0.98f * phone->center_y / max_y);
+        factor = fminf(factor, 0.98f * (phone->center_y - phone->render_margin) / max_y);
     }
     return factor;
 }
@@ -388,8 +388,13 @@ get_camera(const struct sc_phone3d *phone) {
     float cp = cosf(phone->pitch);
     float sp = sinf(phone->pitch);
     // in landscape, the phone is turned with its top to the left
-    float cr = phone->landscape ? 0 : 1;
-    float sr = phone->landscape ? -1 : 0;
+    float cr = cosf(phone->roll);
+    float sr = sinf(phone->roll);
+    if (phone->landscape) {
+        float previous = cr;
+        cr = sr;
+        sr = -previous;
+    }
 
     // Rx(pitch) * Ry(yaw)
     float a[3][3] = {
@@ -397,6 +402,14 @@ get_camera(const struct sc_phone3d *phone) {
         {-sp * sy, cp, sp * cy},
         {-cp * sy, -sp, cp * cy},
     };
+    if (phone->local_pitch) { // Ry(yaw) * Rx(pitch), for live phone motion
+        a[0][1] = -sy * sp;
+        a[0][2] = sy * cp;
+        a[1][0] = 0;
+        a[1][2] = sp;
+        a[2][0] = -sy;
+        a[2][1] = -cy * sp;
+    }
 
     struct camera camera;
     for (int i = 0; i < 3; ++i) {
@@ -3782,6 +3795,9 @@ sc_phone3d_init(struct sc_phone3d *phone) {
     phone->flash_light = 0;
     phone->yaw = 0;
     phone->pitch = 0;
+    phone->roll = 0;
+    phone->local_pitch = false;
+    phone->render_margin = 0;
     phone->drag = SC_PHONE3D_DRAG_NONE;
     phone->pressed = SC_PHONE3D_OUTSIDE;
     phone->move_x = 0;
