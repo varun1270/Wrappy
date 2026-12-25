@@ -35,6 +35,11 @@ struct sc_controller {
 
     const struct sc_controller_callbacks *cbs;
     void *cbs_userdata;
+
+    // Called for each message before it is sent, from the thread pushing it
+    // (NULL if unused). To be set from the main thread.
+    void (*observer)(const struct sc_control_msg *msg, void *userdata);
+    void *observer_userdata;
 };
 
 struct sc_controller_callbacks {

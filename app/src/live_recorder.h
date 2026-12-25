@@ -10,6 +10,7 @@
 #include "trait/packet_sink.h"
 #include "util/thread.h"
 #include "util/tick.h"
+#include "util/vecdeque.h"
 
 // A recorder which can be started and stopped at any time while mirroring
 //
@@ -21,6 +22,14 @@ struct sc_live_recorder_stream {
     AVCodecParameters *params; // NULL if the stream is not open
     AVPacket *config; // the last config packet, or NULL
 };
+
+// a packet kept in memory
+struct sc_replay_packet {
+    AVPacket *packet;
+    bool video;
+};
+
+struct sc_replay_queue SC_VECDEQUE(struct sc_replay_packet);
 
 struct sc_live_recorder {
     struct sc_packet_sink video_packet_sink;
@@ -39,6 +48,10 @@ struct sc_live_recorder {
     // from the clock of the device to the one of the computer
     sc_tick audio_offset;
     sc_tick audio_offset_at; // 0 if unknown
+
+    // the last packets, starting by a video key frame
+    struct sc_replay_queue replay;
+    size_t replay_size; // in bytes
 
     // only accessed from the main thread
     bool active; // the recorder is initialized
@@ -90,6 +103,16 @@ sc_live_recorder_start_rendered(struct sc_live_recorder *lr,
 void
 sc_live_recorder_push_rendered(struct sc_live_recorder *lr,
                                const AVPacket *packet);
+
+// Write what has been received during the last SC_REPLAY_DURATION to a new file
+//
+// The packets are always kept in memory, so it works at any time, even while
+// recording. The file may start a few seconds earlier, on a key frame. It is
+// complete when the function returns.
+#define SC_REPLAY_DURATION SC_TICK_FROM_SEC(30)
+bool
+sc_live_recorder_save_replay(struct sc_live_recorder *lr, const char *filename,
+                             enum sc_record_format format, bool audio);
 
 // Request to complete the file (asynchronous)
 void

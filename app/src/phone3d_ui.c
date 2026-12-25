@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "annotations.h"
+#include "text_image.h"
 #include "util/log.h"
 
 #define PI 3.14159265f
@@ -37,10 +39,24 @@
 #define OPTION_ROW_HEIGHT 8.6f
 #define OPTION_HEIGHT 6.8f
 #define OPTION_GAP 1.2f
+#define LIST_HEIGHT 104.f // at most
+#define LIST_ROW_HEIGHT 9.6f
+// the grid of tools
+#define TILE_HEIGHT 16.4f
+#define TILE_COLUMNS 3
+#define TILE_COLUMNS_LANDSCAPE 5
+#define TILE_SHEET_WIDTH_LANDSCAPE 118.f
+#define LIST_SEARCH_HEIGHT 7.2f
+#define LIST_IMAGE_SIZE 46.f
+#define LIST_PROGRESS_HEIGHT 8.f
+#define BAR_ROW_HEIGHT 7.8f
+#define BAR_PADDING 1.4f
+#define STATUS_HEIGHT 9.6f
 
 // durations in milliseconds
 #define OPEN_DURATION 260
 #define CARD_DELAY 35
+#define TILE_DELAY 14
 #define TURN_DURATION 460
 #define GLOW_DURATION 130
 #define TOAST_DURATION 3500
@@ -66,8 +82,16 @@ enum {
     HIT_VIEW = 80, // + index in VIEWS
     HIT_OPTION = 85, // + index in OPTIONS
     HIT_BACKGROUND = 93, // + index in sc_showcase_backgrounds
-    HIT_RECORD_SHOWCASE = 99,
-    HIT_CARD = 100, // + card
+    HIT_RECORD_SHOWCASE = 100,
+    HIT_CARD = 101, // + card
+    HIT_LIST = 100000, // the lowest identifier in a list
+    HIT_LIST_BACK = HIT_LIST,
+    HIT_LIST_CANCEL,
+    HIT_LIST_BUTTON, // + index of the button
+    HIT_BAR = 150000, // its background
+    HIT_BAR_BUTTON, // + index of the button
+    HIT_BAR_COLOR = HIT_BAR_BUTTON + SC_PHONE3D_BAR_BUTTONS,
+    HIT_LIST_ITEM = 200000, // + 2 * index of the item, + 1 for its button
 };
 
 enum button {
@@ -82,6 +106,7 @@ enum button {
     BUTTON_HOME,
     BUTTON_APP_SWITCH,
     BUTTON_ROTATE,
+    BUTTON_TOOLS,
     BUTTON_SETTINGS,
     BUTTON_FULLSCREEN,
     BUTTON_CLOSE,
@@ -93,12 +118,12 @@ static_assert(BUTTON_COUNT == SC_PHONE3D_DOCK_BUTTONS, "buttons");
 // the buttons are grouped in capsules
 #define GROUP_COUNT 4
 static const int BUTTON_GROUPS[BUTTON_COUNT] = {
-    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3,
+    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
 };
 
 static const char *const BUTTON_LABELS[BUTTON_COUNT] = {
     "Phones", "Skins", "Flip", "Tilt", "Screenshot", "Record", "Showcase",
-    "Back", "Home", "Recents", "Landscape", "Settings", "Full screen", "Close",
+    "Back", "Home", "Recents", "Landscape", "Tools", "Settings", "Full screen", "Close",
 };
 
 // the angles of the phone
@@ -553,6 +578,108 @@ draw_text(SDL_Renderer *renderer, const struct font *font, const char *text,
     }
 }
 
+// The texts written by the user or by the device are painted by the system, to
+// support all languages. Painting them is slow, so keep the last ones.
+#define TEXT_CACHE_SIZE 96
+
+struct sc_phone3d_text_cache {
+    struct {
+        char text[256];
+        float size;
+        float max_width;
+        bool bold;
+        SDL_Texture *texture; // NULL if it could not be painted
+        uint64_t used_at; // 0 if the entry is free
+    } entries[TEXT_CACHE_SIZE];
+    uint64_t clock;
+};
+
+static void
+destroy_texts(struct sc_phone3d_text_cache *cache) {
+    if (cache) {
+        for (int i = 0; i < TEXT_CACHE_SIZE; ++i) {
+            SDL_DestroyTexture(cache->entries[i].texture);
+        }
+        free(cache);
+    }
+}
+
+// like draw_text(), with the font of the system if possible
+// Return the image of a text (owned by the cache), or NULL if there is none
+static SDL_Texture *
+get_text_texture(struct sc_phone3d_text_cache *cache, SDL_Renderer *renderer,
+                 const char *text, float size, float max_width, bool bold) {
+    char key[256];
+    SDL_utf8strlcpy(key, text, sizeof(key));
+    SDL_Texture *texture = NULL;
+    if (cache) {
+        int found = -1;
+        int oldest = 0;
+        for (int i = 0; i < TEXT_CACHE_SIZE && found < 0; ++i) {
+            if (cache->entries[i].used_at
+                    && cache->entries[i].size == size
+                    && cache->entries[i].max_width == max_width
+                    && cache->entries[i].bold == bold
+                    && !strcmp(cache->entries[i].text, key)) {
+                found = i;
+            } else if (cache->entries[i].used_at
+                        < cache->entries[oldest].used_at) {
+                oldest = i;
+            }
+        }
+        if (found < 0) {
+            found = oldest;
+            SDL_DestroyTexture(cache->entries[found].texture);
+            memcpy(cache->entries[found].text, key, sizeof(key));
+            cache->entries[found].size = size;
+            cache->entries[found].max_width = max_width;
+            cache->entries[found].bold = bold;
+            SDL_Surface *image =
+                sc_text_image_create(key, size, max_width, bold);
+            cache->entries[found].texture =
+                image ? SDL_CreateTextureFromSurface(renderer, image) : NULL;
+            SDL_DestroySurface(image);
+        }
+        cache->entries[found].used_at = ++cache->clock;
+        texture = cache->entries[found].texture;
+    }
+    return texture;
+}
+
+static void
+draw_any_text(struct sc_phone3d_text_cache *cache, SDL_Renderer *renderer,
+              const char *text, float x, float y, float size, float max_width,
+              bool bold, SDL_FColor color) {
+    SDL_Texture *texture =
+        get_text_texture(cache, renderer, text, size, max_width, bold);
+    if (!texture) {
+        struct font font = {0.72f * size, 1.8f, bold ? 1.0f : 0.8f};
+        draw_text(renderer, &font, text, x, y, max_width, color);
+        return;
+    }
+
+    SDL_FRect dst = {roundf(x), roundf(y - texture->h / 2.f), texture->w,
+                     texture->h};
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    SDL_SetTextureColorModFloat(texture, color.r * color.a, color.g * color.a,
+                                color.b * color.a);
+    SDL_SetTextureAlphaModFloat(texture, color.a);
+    SDL_RenderTexture(renderer, texture, NULL, &dst);
+}
+
+static void
+draw_centered_text(struct sc_phone3d_text_cache *cache, SDL_Renderer *renderer,
+                   const char *text, float x, float y, float size,
+                   float max_width, SDL_FColor color) {
+    SDL_Texture *texture =
+        get_text_texture(cache, renderer, text, size, max_width, true);
+    struct font font = {0.72f * size, 1.8f, 1.0f};
+    float width = texture ? texture->w
+                          : get_text_width(&font, text, strlen(text));
+    draw_any_text(cache, renderer, text, x - fminf(width, max_width) / 2, y,
+                  size, max_width, true, color);
+}
+
 // the icon of a button, in a square of side size centered on (x, y)
 static void
 draw_icon(SDL_Renderer *renderer, enum button button, bool fullscreen, float x,
@@ -640,6 +767,11 @@ draw_icon(SDL_Renderer *renderer, enum button button, bool fullscreen, float x,
             ARC(2, -3, 5.5f, -0.45f * PI, -0.05f * PI);
             break;
         }
+        case BUTTON_TOOLS:
+            for (int i = 0; i < 4; ++i) {
+                SQUARE(i & 1 ? 1.4f : -7.4f, i & 2 ? 1.4f : -7.4f, 6, 1.7f);
+            }
+            break;
         case BUTTON_FULLSCREEN:
             for (int i = 0; i < 4; ++i) {
                 float sx = i & 1 ? 1 : -1;
@@ -678,6 +810,162 @@ draw_icon(SDL_Renderer *renderer, enum button button, bool fullscreen, float x,
             LINE(-5, -5, 5, 5);
             LINE(5, -5, -5, 5);
             break;
+    }
+}
+
+// the icon of a tool, in a square of side size centered on (x, y)
+static void
+draw_tool_icon(SDL_Renderer *renderer, enum sc_phone3d_icon icon, float x,
+               float y, float size, SDL_FColor color) {
+    float u = size / 20; // the icons are designed in a 20x20 square
+    float w = 1.5f * u;
+
+    switch (icon) {
+        case SC_PHONE3D_ICON_FILES:
+            // a folder
+            LINE(-9, 7, -9, -7);
+            LINE(-9, -7, -2.5f, -7);
+            LINE(-2.5f, -7, 0, -4);
+            LINE(0, -4, 9, -4);
+            LINE(9, -4, 9, 7);
+            LINE(9, 7, -9, 7);
+            break;
+        case SC_PHONE3D_ICON_APPS:
+            for (int i = 0; i < 9; ++i) {
+                float cx = (i % 3 - 1) * 6.5f;
+                float cy = (i / 3 - 1) * 6.5f;
+                ARC(cx, cy, 1.6f, 0, 2 * PI);
+            }
+            break;
+        case SC_PHONE3D_ICON_WINDOW: {
+            // a window, and an arrow leaving it
+            LINE(0, -7, -9, -7);
+            LINE(-9, -7, -9, 8);
+            LINE(-9, 8, 7, 8);
+            LINE(7, 8, 7, 1);
+            LINE(-1, 1, 9, -9);
+            LINE(3.5f, -9, 9, -9);
+            LINE(9, -9, 9, -3.5f);
+            break;
+        }
+        case SC_PHONE3D_ICON_DRAW:
+            // a pencil
+            LINE(-8.5f, 8.5f, -7, 3);
+            LINE(-7, 3, 4.5f, -8.5f);
+            LINE(4.5f, -8.5f, 8.5f, -4.5f);
+            LINE(8.5f, -4.5f, -3, 7);
+            LINE(-3, 7, -8.5f, 8.5f);
+            LINE(1.5f, -5.5f, 5.5f, -1.5f);
+            break;
+        case SC_PHONE3D_ICON_TEXT:
+            // a letter in the corners of a selection
+            for (int i = 0; i < 4; ++i) {
+                float sx = i & 1 ? 1 : -1;
+                float sy = i & 2 ? 1 : -1;
+                LINE(sx * 9, sy * 9, sx * 5, sy * 9);
+                LINE(sx * 9, sy * 9, sx * 9, sy * 5);
+            }
+            LINE(-4, -4.5f, 4, -4.5f);
+            LINE(0, -4.5f, 0, 5);
+            break;
+        case SC_PHONE3D_ICON_REPLAY:
+            // a clock going backwards
+            ARC(0, 0, 8, -0.85f * PI, 0.8f * PI);
+            LINE(-7.1f, -3.6f, -7.6f, -8);
+            LINE(-7.1f, -3.6f, -2.8f, -4.6f);
+            LINE(0, -4, 0, 0.5f);
+            LINE(0, 0.5f, 3, 2.5f);
+            break;
+        case SC_PHONE3D_ICON_REPORT:
+            // a bug
+            ARC(0, 1.5f, 5.5f, 0, 2 * PI);
+            LINE(0, -4, 0, 7);
+            LINE(-2, -4, -4, -8);
+            LINE(2, -4, 4, -8);
+            for (int side = -1; side <= 1; side += 2) {
+                LINE(side * 5, -1, side * 9, -3.5f);
+                LINE(side * 5.5f, 2, side * 9.5f, 2);
+                LINE(side * 5, 4.5f, side * 9, 7.5f);
+            }
+            break;
+        case SC_PHONE3D_ICON_MACROS:
+            // play, in a loop
+            ARC(0, 0, 8.5f, -0.35f * PI, 0.85f * PI);
+            ARC(0, 0, 8.5f, 1.05f * PI, 1.45f * PI);
+            LINE(-2.5f, -4, 4, 0);
+            LINE(4, 0, -2.5f, 4);
+            LINE(-2.5f, 4, -2.5f, -4);
+            break;
+        case SC_PHONE3D_ICON_KEYS: {
+            // a gamepad
+            SDL_FRect r = {x - 10 * u, y - 6 * u, 20 * u, 12 * u};
+            stroke_rect(renderer, r, 5.5f * u, w, color, color);
+            LINE(-7, 0, -2.5f, 0);
+            LINE(-4.7f, -2.3f, -4.7f, 2.3f);
+            ARC(3.4f, 1.4f, 0.8f, 0, 2 * PI);
+            ARC(6.2f, -1.4f, 0.8f, 0, 2 * PI);
+            break;
+        }
+        case SC_PHONE3D_ICON_NOTIFICATIONS: {
+            // a message
+            SDL_FRect r = {x - 9 * u, y - 7.5f * u, 18 * u, 12.5f * u};
+            stroke_rect(renderer, r, 3 * u, w, color, color);
+            LINE(-5, -3.2f, 5, -3.2f);
+            LINE(-5, 0.6f, 1.5f, 0.6f);
+            LINE(-3, 5, -3, 9);
+            LINE(-3, 9, 1.5f, 5);
+            break;
+        }
+        case SC_PHONE3D_ICON_ALERTS:
+            // a bell
+            ARC(0, -2, 6, PI, 2 * PI);
+            LINE(-6, -2, -6, 2.5f);
+            LINE(6, -2, 6, 2.5f);
+            LINE(-6, 2.5f, -8, 5.5f);
+            LINE(6, 2.5f, 8, 5.5f);
+            LINE(-8, 5.5f, 8, 5.5f);
+            ARC(0, 6.5f, 2.6f, 0.05f * PI, 0.95f * PI);
+            break;
+        case SC_PHONE3D_ICON_TESTS: {
+            // two switches
+            SDL_FRect r = {x - 8.5f * u, y - 8.5f * u, 17 * u, 7.4f * u};
+            stroke_rect(renderer, r, 3.7f * u, w, color, color);
+            ARC(4.8f, -4.8f, 1.3f, 0, 2 * PI);
+            r.y = y + 1.1f * u;
+            stroke_rect(renderer, r, 3.7f * u, w, color, color);
+            ARC(-4.8f, 4.8f, 1.3f, 0, 2 * PI);
+            break;
+        }
+        case SC_PHONE3D_ICON_PHONES: {
+            // two phones
+            SDL_FRect r = {x - 9.5f * u, y - 8 * u, 8 * u, 16 * u};
+            stroke_rect(renderer, r, 2.2f * u, w, color, color);
+            r.x = x + 1.5f * u;
+            stroke_rect(renderer, r, 2.2f * u, w, color, color);
+            break;
+        }
+        case SC_PHONE3D_ICON_PAIR:
+            // a QR code
+            SQUARE(-8.5f, -8.5f, 6.5f, 1);
+            SQUARE(2, -8.5f, 6.5f, 1);
+            SQUARE(-8.5f, 2, 6.5f, 1);
+            LINE(2.7f, 2.7f, 5, 2.7f);
+            LINE(8, 2.7f, 8, 5);
+            LINE(2.7f, 5.5f, 2.7f, 8);
+            LINE(5.6f, 8, 8, 8);
+            break;
+        default: {
+            // a landscape
+            assert(icon == SC_PHONE3D_ICON_BACKGROUND);
+            SDL_FRect r = {x - 9 * u, y - 8 * u, 18 * u, 16 * u};
+            stroke_rect(renderer, r, 3 * u, w, color, color);
+            ARC(-3.8f, -3, 1.7f, 0, 2 * PI);
+            LINE(-8, 5.5f, -3.5f, 1.5f);
+            LINE(-3.5f, 1.5f, -0.5f, 4);
+            LINE(-0.5f, 4, 4, -1);
+            LINE(4, -1, 8, 3);
+            break;
+        }
     }
 #undef LINE
 #undef ARC
@@ -765,7 +1053,8 @@ get_accent_shade(const struct sc_phone3d_ui *ui, float shift, float value) {
 static bool
 is_button_shown(const struct sc_phone3d_ui *ui, enum button button) {
     bool device = button == BUTTON_BACK || button == BUTTON_HOME
-               || button == BUTTON_APP_SWITCH || button == BUTTON_ROTATE;
+               || button == BUTTON_APP_SWITCH || button == BUTTON_ROTATE
+               || button == BUTTON_TOOLS;
     return ui->control || !device;
 }
 
@@ -782,6 +1071,7 @@ get_frame_size(const struct sc_phone3d_ui *ui, bool landscape, float *w,
 struct dock {
     SDL_FRect buttons[BUTTON_COUNT]; // empty if not shown
     SDL_FRect capsules[GROUP_COUNT];
+    SDL_FRect status; // the battery, empty if unknown
     float unit; // pixels per millimeter, smaller if the window is not high
 };
 
@@ -798,7 +1088,8 @@ get_dock(const struct sc_phone3d_ui *ui, struct dock *dock) {
     for (int i = 0; i < BUTTON_COUNT; ++i) {
         counts[BUTTON_GROUPS[i]] += is_button_shown(ui, i);
     }
-    float height = -CAPSULE_GAP;
+    bool status = ui->battery_level >= 0;
+    float height = (status ? STATUS_HEIGHT + CAPSULE_GAP : 0) - CAPSULE_GAP;
     for (int g = 0; g < GROUP_COUNT; ++g) {
         if (counts[g]) {
             height += CAPSULE_GAP + 2 * CAPSULE_PADDING
@@ -819,6 +1110,11 @@ get_dock(const struct sc_phone3d_ui *ui, struct dock *dock) {
         x = ui->viewport.width - width - 2.6f * u;
     }
     float y = (ui->viewport.height - height * u) / 2;
+    if (status) {
+        SDL_FRect r = {x, y, width, STATUS_HEIGHT * u};
+        dock->status = r;
+        y += (STATUS_HEIGHT + CAPSULE_GAP) * u;
+    }
 
     for (int g = 0; g < GROUP_COUNT; ++g) {
         if (!counts[g]) {
@@ -870,6 +1166,57 @@ get_row_count(const struct sc_phone3d_ui *ui) {
     return count;
 }
 
+static bool
+list_has_buttons(const struct sc_phone3d_list *list) {
+    return list->buttons[0];
+}
+
+static int
+get_list_columns(const struct sc_phone3d_ui *ui) {
+    return !ui->list.tiles ? 1
+         : ui->phone->landscape ? TILE_COLUMNS_LANDSCAPE : TILE_COLUMNS;
+}
+
+static float
+get_list_row_height(const struct sc_phone3d_list *list) {
+    return list->tiles ? TILE_HEIGHT : LIST_ROW_HEIGHT;
+}
+
+// the number of rows of some items
+static int
+get_list_rows(const struct sc_phone3d_ui *ui, int count) {
+    int columns = get_list_columns(ui);
+    return (count + columns - 1) / columns;
+}
+
+// what is above the rows, in the sheet
+static float
+get_list_header(const struct sc_phone3d_list *list) {
+    return ROWS_TOP + (list->searchable ? LIST_SEARCH_HEIGHT + 2 : 0)
+         + (list->image ? LIST_IMAGE_SIZE + 2 : 0);
+}
+
+// what is below the rows
+static float
+get_list_footer(const struct sc_phone3d_list *list) {
+    return SHEET_PADDING - 1
+         + (list->progress >= 0 ? LIST_PROGRESS_HEIGHT : 0)
+         + (list_has_buttons(list) ? FOLDER_BUTTON_HEIGHT + 2 : 0);
+}
+
+static float
+get_list_height(const struct sc_phone3d_ui *ui) {
+    const struct sc_phone3d_list *list = &ui->list;
+    float frame_w;
+    float frame_h;
+    get_frame_size(ui, ui->phone->landscape, &frame_w, &frame_h);
+    // the height does not depend on the query, not to move while typing
+    int rows = MAX(get_list_rows(ui, list->count), 1);
+    float height = get_list_header(list) + rows * get_list_row_height(list)
+                 + get_list_footer(list);
+    return fminf(height, fminf(LIST_HEIGHT, frame_h - 2 * SHEET_BOTTOM));
+}
+
 static float
 get_sheet_height(const struct sc_phone3d_ui *ui) {
     switch (ui->panel) {
@@ -884,6 +1231,8 @@ get_sheet_height(const struct sc_phone3d_ui *ui) {
         case SC_PHONE3D_PANEL_SHOWCASE:
             return ROWS_TOP + OPTION_ROWS * OPTION_ROW_HEIGHT + 1.5f
                  + FOLDER_BUTTON_HEIGHT + SHEET_PADDING;
+        case SC_PHONE3D_PANEL_LIST:
+            return get_list_height(ui);
         default:
             return SHEET_HEIGHT;
     }
@@ -897,7 +1246,10 @@ get_sheet(const struct sc_phone3d_ui *ui) {
     get_frame_size(ui, ui->phone->landscape, &frame_w, &frame_h);
     float side = ui->settings->buttons ? SC_PHONE3D_UI_WIDTH : 0;
 
-    float w = fminf(SHEET_WIDTH, frame_w - side - 6);
+    bool wide = ui->panel == SC_PHONE3D_PANEL_LIST && ui->list.tiles
+             && ui->phone->landscape;
+    float w = fminf(wide ? TILE_SHEET_WIDTH_LANDSCAPE : SHEET_WIDTH,
+                    frame_w - side - 6);
     float center = ui->viewport.width / 2.f - side * u / 2;
     float bottom = ui->viewport.height / 2.f + (frame_h / 2 - SHEET_BOTTOM) * u;
 
@@ -914,6 +1266,14 @@ get_sheet(const struct sc_phone3d_ui *ui) {
 static float
 get_max_scroll(const struct sc_phone3d_ui *ui) {
     SDL_FRect sheet = get_sheet(ui);
+    if (ui->panel == SC_PHONE3D_PANEL_LIST) {
+        const struct sc_phone3d_list *list = &ui->list;
+        float room = sheet.h / ui->unit - get_list_header(list)
+                   - get_list_footer(list);
+        float hidden = get_list_rows(ui, list->shown_count)
+                         * get_list_row_height(list) - room;
+        return hidden > 0.1f ? hidden : 0; // not a rounding error
+    }
     int count = get_card_count(ui);
     float content = count * (CARD_WIDTH + CARD_GAP) - CARD_GAP;
     return fmaxf(0, content + 2 * 4 - sheet.w / ui->unit);
@@ -1095,6 +1455,102 @@ sc_phone3d_ui_get_preview_size(const struct sc_phone3d_ui *ui) {
     return size;
 }
 
+// the part of the sheet where the rows are visible
+static SDL_FRect
+get_list_area(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet) {
+    float u = ui->unit;
+    float top = get_list_header(&ui->list) * u;
+    SDL_FRect r = {
+        .x = sheet->x + (SHEET_PADDING - 2.5f) * u,
+        .y = sheet->y + top,
+        .w = sheet->w - 2 * (SHEET_PADDING - 2.5f) * u,
+        .h = sheet->h - top - get_list_footer(&ui->list) * u,
+    };
+    return r;
+}
+
+// a row (or a tile), given its position among those shown
+static SDL_FRect
+get_list_row(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet, int index) {
+    SDL_FRect r = get_list_area(ui, sheet);
+    int columns = get_list_columns(ui);
+    float height = get_list_row_height(&ui->list);
+    r.w /= columns;
+    r.x += index % columns * r.w;
+    r.y += (index / columns * height - ui->scroll) * ui->unit;
+    r.h = height * ui->unit;
+    return r;
+}
+
+static const struct font LIST_BUTTON_FONT = {1.55f, 1.8f, 0.95f};
+
+// the button of a row (empty if none)
+static SDL_FRect
+get_list_row_button(const struct sc_phone3d_ui *ui, const SDL_FRect *row,
+                    const struct sc_phone3d_list_item *item) {
+    SDL_FRect r = {0, 0, 0, 0};
+    if (item->button) {
+        float u = ui->unit;
+        r.w = (get_text_width(&LIST_BUTTON_FONT, item->button,
+                              strlen(item->button)) + 5) * u;
+        r.h = 5.6f * u;
+        r.x = row->x + row->w - r.w - 1.6f * u;
+        r.y = row->y + (row->h - r.h) / 2;
+    }
+    return r;
+}
+
+static SDL_FRect
+get_list_button(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet,
+                int index) {
+    SDL_FRect r = {0, 0, 0, 0};
+    const struct sc_phone3d_list *list = &ui->list;
+    if (!list->buttons[index]) {
+        return r;
+    }
+    int count = 0;
+    while (count < SC_PHONE3D_LIST_BUTTONS && list->buttons[count]) {
+        ++count;
+    }
+    float u = ui->unit;
+    float gap = 1.6f * u;
+    r.w = (sheet->w - 2 * SHEET_PADDING * u - (count - 1) * gap) / count;
+    r.h = FOLDER_BUTTON_HEIGHT * u;
+    r.x = sheet->x + SHEET_PADDING * u + index * (r.w + gap);
+    r.y = sheet->y + sheet->h - (SHEET_PADDING - 1) * u - r.h;
+    return r;
+}
+
+// the bar showing what is in progress (empty if nothing is)
+static SDL_FRect
+get_list_progress(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet) {
+    SDL_FRect r = {0, 0, 0, 0};
+    if (ui->list.progress >= 0) {
+        float u = ui->unit;
+        r.x = sheet->x + SHEET_PADDING * u;
+        r.w = sheet->w - 2 * SHEET_PADDING * u;
+        r.y = sheet->y + sheet->h - get_list_footer(&ui->list) * u;
+        r.h = LIST_PROGRESS_HEIGHT * u;
+    }
+    return r;
+}
+
+static SDL_FRect
+get_list_cancel(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet) {
+    SDL_FRect r = get_list_progress(ui, sheet);
+    float d = 5 * ui->unit;
+    SDL_FRect button = {r.x + r.w - d, r.y + (r.h - d) / 2, r.w ? d : 0, d};
+    return button;
+}
+
+static SDL_FRect
+get_list_back(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet) {
+    float u = ui->unit;
+    SDL_FRect r = {sheet->x + 3.5f * u, sheet->y + 3.5f * u,
+                   ui->list.has_back ? 6 * u : 0, 6 * u};
+    return r;
+}
+
 static const struct font TOAST_FONT = {2.0f, 2.2f, 0.9f}; // in millimeters
 
 // the message at the top of the phone (empty if there is none)
@@ -1130,6 +1586,139 @@ contains(const SDL_FRect *r, float x, float y) {
 }
 
 static int
+hit_list(const struct sc_phone3d_ui *ui, const SDL_FRect *sheet, float x,
+         float y) {
+    const struct sc_phone3d_list *list = &ui->list;
+    SDL_FRect r = get_list_back(ui, sheet);
+    if (contains(&r, x, y)) {
+        return HIT_LIST_BACK;
+    }
+    r = get_list_cancel(ui, sheet);
+    if (contains(&r, x, y)) {
+        return HIT_LIST_CANCEL;
+    }
+    for (int i = 0; i < SC_PHONE3D_LIST_BUTTONS; ++i) {
+        r = get_list_button(ui, sheet, i);
+        if (contains(&r, x, y)) {
+            return HIT_LIST_BUTTON + i;
+        }
+    }
+    r = get_list_area(ui, sheet);
+    if (contains(&r, x, y)) {
+        int columns = get_list_columns(ui);
+        int row = ((y - r.y) / ui->unit + ui->scroll)
+                / get_list_row_height(list);
+        int column = MIN((x - r.x) * columns / r.w, columns - 1);
+        row = row * columns + column; // the position of the item
+        if (row < list->shown_count) {
+            int index = list->shown[row];
+            SDL_FRect rect = get_list_row(ui, sheet, row);
+            SDL_FRect button =
+                get_list_row_button(ui, &rect, &list->items[index]);
+            return HIT_LIST_ITEM + 2 * index + contains(&button, x, y);
+        }
+    }
+    return HIT_SHEET;
+}
+
+// (empty if there is none)
+static SDL_FRect
+get_bar(const struct sc_phone3d_ui *ui) {
+    SDL_FRect r = {0, 0, 0, 0};
+    if (!ui->bar.shown || ui->panel != SC_PHONE3D_PANEL_NONE || !ui->unit) {
+        return r;
+    }
+    float u = ui->unit;
+    float frame_w;
+    float frame_h;
+    get_frame_size(ui, ui->phone->landscape, &frame_w, &frame_h);
+    float side = ui->settings->buttons ? SC_PHONE3D_UI_WIDTH : 0;
+    int rows = ui->bar.second_row ? 2 : 1;
+    r.w = fminf(SHEET_WIDTH, frame_w - side - 6) * u;
+    r.h = (rows * BAR_ROW_HEIGHT + (rows + 1) * BAR_PADDING) * u;
+    r.x = ui->viewport.width / 2.f - side * u / 2 - r.w / 2;
+    float middle = ui->viewport.height / 2.f;
+    float edge = (frame_h / 2 - SHEET_BOTTOM) * u;
+    r.y = ui->bar.top ? middle - edge : middle + edge - r.h;
+    return r;
+}
+
+static const struct font BAR_FONT = {1.75f, 2.0f, 0.95f};
+
+// the buttons fill the row, unless there is a title
+static SDL_FRect
+get_bar_button(const struct sc_phone3d_ui *ui, const SDL_FRect *bar,
+               int index) {
+    const struct sc_phone3d_bar *b = &ui->bar;
+    float u = ui->unit;
+    bool second = b->second_row && index >= b->second_row;
+    int first = second ? b->second_row : 0;
+    int end = second || !b->second_row ? SC_PHONE3D_BAR_BUTTONS
+                                       : b->second_row;
+    float widths = 0; // of the texts
+    float before = 0;
+    int count = 0;
+    for (int i = first; i < end && b->buttons[i]; ++i) {
+        float width = get_text_width(&BAR_FONT, b->buttons[i],
+                                     strlen(b->buttons[i])) * u;
+        before = i < index ? before + width : before;
+        widths += width;
+        ++count;
+    }
+    float gap = 1.2f * u;
+    float right = bar->x + bar->w - 1.8f * u;
+    float left = bar->x + 1.8f * u;
+    if (second && b->color >= 0) {
+        left += SC_ANNOTATION_COLORS * 6.2f * u + gap;
+    }
+    float padding = (right - left - widths - (count - 1) * gap) / count;
+    if (!second && b->title[0]) {
+        padding = 5.6f * u;
+        left = right - widths - count * padding - (count - 1) * gap;
+    }
+    SDL_FRect r = {
+        .x = left + before + (index - first) * (padding + gap),
+        .y = bar->y + (BAR_PADDING + (second ? BAR_ROW_HEIGHT + BAR_PADDING
+                                             : 0)) * u,
+        .w = get_text_width(&BAR_FONT, b->buttons[index],
+                            strlen(b->buttons[index])) * u + padding,
+        .h = BAR_ROW_HEIGHT * u,
+    };
+    return r;
+}
+
+static SDL_FRect
+get_bar_color(const struct sc_phone3d_ui *ui, const SDL_FRect *bar,
+              int index) {
+    float u = ui->unit;
+    float d = 5.2f * u;
+    float row = bar->y + bar->h - (BAR_PADDING + BAR_ROW_HEIGHT / 2) * u;
+    SDL_FRect r = {bar->x + (2.4f + index * 6.2f) * u, row - d / 2, d, d};
+    return r;
+}
+
+static int
+hit_bar(const struct sc_phone3d_ui *ui, float x, float y) {
+    SDL_FRect bar = get_bar(ui);
+    if (!contains(&bar, x, y)) {
+        return HIT_NONE;
+    }
+    for (int i = 0; i < SC_PHONE3D_BAR_BUTTONS && ui->bar.buttons[i]; ++i) {
+        SDL_FRect r = get_bar_button(ui, &bar, i);
+        if (contains(&r, x, y)) {
+            return HIT_BAR_BUTTON + i;
+        }
+    }
+    for (int i = 0; i < SC_ANNOTATION_COLORS && ui->bar.color >= 0; ++i) {
+        SDL_FRect r = get_bar_color(ui, &bar, i);
+        if (contains(&r, x, y)) {
+            return HIT_BAR_COLOR + i;
+        }
+    }
+    return HIT_BAR;
+}
+
+static int
 hit(const struct sc_phone3d_ui *ui, float x, float y) {
     if (!ui->unit) {
         return HIT_NONE;
@@ -1152,10 +1741,13 @@ hit(const struct sc_phone3d_ui *ui, float x, float y) {
                 return HIT_DOCK;
             }
         }
+        if (contains(&dock.status, x, y)) {
+            return HIT_DOCK;
+        }
     }
 
     if (ui->panel == SC_PHONE3D_PANEL_NONE) {
-        return HIT_NONE;
+        return hit_bar(ui, x, y);
     }
 
     SDL_FRect sheet = get_sheet(ui);
@@ -1166,6 +1758,10 @@ hit(const struct sc_phone3d_ui *ui, float x, float y) {
     SDL_FRect close = get_close_button(ui, &sheet);
     if (contains(&close, x, y)) {
         return HIT_CLOSE_SHEET;
+    }
+
+    if (ui->panel == SC_PHONE3D_PANEL_LIST) {
+        return hit_list(ui, &sheet, x, y);
     }
 
     for (int i = 0; i < get_swatch_count(ui); ++i) {
@@ -1310,6 +1906,7 @@ sc_phone3d_ui_init(struct sc_phone3d_ui *ui,
     ui->panel = SC_PHONE3D_PANEL_NONE;
     ui->hover = HIT_NONE;
     ui->pressed = HIT_NONE;
+    ui->battery_level = -1;
     ui->preview_model = SC_PHONE3D_NO_PREVIEW;
     ui->preview_skin = SC_PHONE3D_NO_PREVIEW;
     ui->preview_color = SC_PHONE3D_NO_PREVIEW;
@@ -1319,10 +1916,18 @@ sc_phone3d_ui_init(struct sc_phone3d_ui *ui,
         ui->switches[i] = settings->toggles[i];
     }
     sc_phone3d_ui_set_theme(ui, NULL, model->colors[color].frame);
+    sc_phone3d_list_init(&ui->list);
+    ui->texts = calloc(1, sizeof(*ui->texts));
+    if (!ui->texts) {
+        LOG_OOM(); // the fallback font will be used
+    }
 }
 
 void
 sc_phone3d_ui_destroy(struct sc_phone3d_ui *ui) {
+    destroy_texts(ui->texts);
+    SDL_DestroyTexture(ui->list_image);
+    sc_phone3d_list_destroy(&ui->list);
     destroy_thumbnails(ui);
 }
 
@@ -1351,6 +1956,13 @@ sc_phone3d_ui_prepare(struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
     if (fabsf(w - ui->thumbnail_w) > 0.15f * ui->thumbnail_w) {
         destroy_thumbnails(ui);
         ui->thumbnail_w = w;
+    }
+
+    if (ui->list_image_version != ui->list.image_version) {
+        SDL_DestroyTexture(ui->list_image);
+        ui->list_image = ui->list.image
+                ? SDL_CreateTextureFromSurface(renderer, ui->list.image) : NULL;
+        ui->list_image_version = ui->list.image_version;
     }
 
     if (ui->panel == SC_PHONE3D_PANEL_NONE) {
@@ -1758,6 +2370,13 @@ render_showcase(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
                                       rgba(bottom[0], bottom[1], bottom[2],
                                            alpha));
         paint_rect(renderer, r, r.w / 2, &paint);
+        if (i == SC_SHOWCASE_BACKGROUND_IMAGE) {
+            SDL_SetRenderDrawColorFloat(renderer, 1, 1, 1, alpha);
+            SDL_RenderLine(renderer, r.x + r.w * 0.3f, r.y + r.h * 0.5f,
+                           r.x + r.w * 0.7f, r.y + r.h * 0.5f);
+            SDL_RenderLine(renderer, r.x + r.w * 0.5f, r.y + r.h * 0.3f,
+                           r.x + r.w * 0.5f, r.y + r.h * 0.7f);
+        }
         bool hovered = ui->hover == HIT_BACKGROUND + i;
         stroke_rect(renderer, r, r.w / 2, fmaxf(1, 0.2f * u),
                     rgba(1, 1, 1, (hovered ? 0.95f : 0.45f) * alpha),
@@ -1774,6 +2393,195 @@ render_showcase(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
 }
 
 static void
+render_tiles(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
+             const SDL_FRect *sheet, float alpha) {
+    const struct sc_phone3d_list *list = &ui->list;
+    float u = ui->unit;
+    uint64_t age = SDL_GetTicks() - ui->opened_at;
+    SDL_FRect area = get_list_area(ui, sheet);
+    for (int i = 0; i < list->shown_count; ++i) {
+        SDL_FRect tile = get_list_row(ui, sheet, i);
+        if (tile.y >= area.y + area.h || tile.y + tile.h <= area.y) {
+            continue;
+        }
+        // one after the other
+        float t = ease_out(((float) age - 40 - i * TILE_DELAY)
+                           / OPEN_DURATION);
+        float a = t * alpha;
+        if (a <= 0.01f) {
+            continue;
+        }
+        tile.y += (1 - t) * 5 * u;
+
+        int index = list->shown[i];
+        const struct sc_phone3d_list_item *item = &list->items[index];
+        int id = HIT_LIST_ITEM + 2 * index;
+        bool hovered = ui->hover == id;
+        bool pressed = hovered && ui->pressed == id;
+
+        float margin = (pressed ? 1.3f : 0.7f) * u;
+        SDL_FRect r = {tile.x + margin, tile.y + margin,
+                       tile.w - 2 * margin, tile.h - 2 * margin};
+        if (item->marked) {
+            struct paint paint =
+                gradient(fade(get_accent_shade(ui, 0, 0.95f), a),
+                         fade(get_accent_shade(ui, 0.1f, 0.8f), a));
+            paint_rect(renderer, r, 3 * u, &paint);
+        }
+        float light = pressed ? 0.26f : hovered ? 0.18f : 0.07f;
+        fill_rect(renderer, r, 3 * u, rgba(1, 1, 1, light * a));
+        if (hovered) {
+            SDL_FColor border = fade(ui->accent, 0.9f * a);
+            stroke_rect(renderer, r, 3 * u, 0.3f * u, border, border);
+        }
+
+        SDL_FColor white = rgba(1, 1, 1, 0.95f * a);
+        float cx = r.x + r.w / 2;
+        float cy = r.y + r.h / 2;
+        draw_tool_icon(renderer, item->icon, cx, cy - 2.4f * u,
+                       (hovered && !pressed ? 6.2f : 5.6f) * u, white);
+        draw_centered_text(ui->texts, renderer, item->label, cx,
+                           cy + 4.2f * u, 2.5f * u, r.w - 2 * u, white);
+    }
+}
+
+static void
+render_list(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
+            const SDL_FRect *sheet, float alpha) {
+    const struct sc_phone3d_list *list = &ui->list;
+    float u = ui->unit;
+    SDL_FColor white = rgba(1, 1, 1, 0.95f * alpha);
+    SDL_FColor gray = rgba(1, 1, 1, 0.55f * alpha);
+    SDL_FRect area = get_list_area(ui, sheet);
+    float left = sheet->x + SHEET_PADDING * u;
+
+    SDL_FRect back = get_list_back(ui, sheet);
+    if (back.w) {
+        fill_rect(renderer, back, back.w / 2,
+                  rgba(1, 1, 1, (ui->hover == HIT_LIST_BACK ? 0.22f : 0.08f)
+                                    * alpha));
+        draw_icon(renderer, BUTTON_BACK, false, back.x + back.w / 2,
+                  back.y + back.h / 2, 0.62f * back.w, white);
+    }
+
+    if (list->searchable) {
+        SDL_FRect r = {left, sheet->y + ROWS_TOP * u,
+                       sheet->w - 2 * SHEET_PADDING * u,
+                       LIST_SEARCH_HEIGHT * u};
+        fill_rect(renderer, r, r.h / 2, rgba(1, 1, 1, 0.10f * alpha));
+        float cy = r.y + r.h / 2;
+        draw_arc(renderer, r.x + 4 * u, cy - 0.3f * u, 1.2f * u, 0, 2 * PI,
+                 0.35f * u, gray);
+        draw_line(renderer, r.x + 4.9f * u, cy + 0.6f * u, r.x + 5.8f * u,
+                  cy + 1.5f * u, 0.35f * u, gray);
+        draw_any_text(ui->texts, renderer,
+                      list->query[0] ? list->query : "Type to search",
+                      r.x + 7.6f * u, cy, 3.1f * u, r.w - 10 * u, false,
+                      list->query[0] ? white : gray);
+    }
+
+    if (list->image && ui->list_image) {
+        float size = LIST_IMAGE_SIZE * u;
+        SDL_FRect r = {sheet->x + (sheet->w - size) / 2,
+                       area.y - size - 2 * u, size, size};
+        fill_rect(renderer, r, 3 * u, rgba(1, 1, 1, alpha));
+        SDL_FRect inner = {r.x + 2 * u, r.y + 2 * u, r.w - 4 * u, r.h - 4 * u};
+        SDL_SetTextureScaleMode(ui->list_image, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureAlphaModFloat(ui->list_image, alpha);
+        SDL_RenderTexture(renderer, ui->list_image, NULL, &inner);
+    }
+
+    if (!list->shown_count) {
+        const char *message = list->count ? "Nothing found" : list->message;
+        draw_any_text(ui->texts, renderer, message, left,
+                      area.y + LIST_ROW_HEIGHT * u / 2, 3.1f * u,
+                      sheet->w - 2 * SHEET_PADDING * u, false, gray);
+    }
+
+    SDL_Rect clip = {area.x, area.y, area.w, area.h};
+    SDL_SetRenderClipRect(renderer, &clip);
+    if (list->tiles) {
+        render_tiles(ui, renderer, sheet, alpha);
+    }
+    int first = ui->scroll / LIST_ROW_HEIGHT;
+    for (int i = MAX(0, first); i < list->shown_count && !list->tiles; ++i) {
+        SDL_FRect row = get_list_row(ui, sheet, i);
+        if (row.y >= area.y + area.h) {
+            break;
+        }
+        int index = list->shown[i];
+        const struct sc_phone3d_list_item *item = &list->items[index];
+        int id = HIT_LIST_ITEM + 2 * index;
+        if (item->marked) {
+            fill_rect(renderer, row, 2.4f * u,
+                      fade(get_accent_shade(ui, 0, 0.9f), 0.45f * alpha));
+        }
+        if (ui->hover == id || ui->hover == id + 1) {
+            fill_rect(renderer, row, 2.4f * u, rgba(1, 1, 1, 0.08f * alpha));
+        }
+
+        SDL_FRect button = get_list_row_button(ui, &row, item);
+        float x = row.x + 2.5f * u;
+        float width = (button.w ? button.x : row.x + row.w) - x - 2 * u;
+        float cy = row.y + row.h / 2;
+        bool detailed = item->detail && *item->detail;
+        draw_any_text(ui->texts, renderer, item->label, x,
+                      cy - (detailed ? 1.7f * u : 0), 3.2f * u, width, true,
+                      white);
+        if (detailed) {
+            draw_any_text(ui->texts, renderer, item->detail, x, cy + 2.1f * u,
+                          2.5f * u, width, false, gray);
+        }
+        if (button.w) {
+            fill_rect(renderer, button, button.h / 2,
+                      rgba(1, 1, 1, (ui->hover == id + 1 ? 0.30f : 0.13f)
+                                        * alpha));
+            struct font font = {LIST_BUTTON_FONT.height * u,
+                                LIST_BUTTON_FONT.tracking,
+                                LIST_BUTTON_FONT.weight};
+            draw_text(renderer, &font, item->button, button.x + 2.5f * u, cy,
+                      button.w, white);
+        }
+    }
+    SDL_SetRenderClipRect(renderer, NULL);
+
+    float max_scroll = get_max_scroll(ui);
+    if (max_scroll > 0) {
+        SDL_FRect track = {sheet->x + sheet->w - 2 * u, area.y, 0.8f * u,
+                           area.h};
+        SDL_FRect thumb = track;
+        float room = area.h / u;
+        thumb.h = fmaxf(6 * u, track.h * room / (max_scroll + room));
+        thumb.y += (track.h - thumb.h) * clamp01(ui->scroll / max_scroll);
+        fill_rect(renderer, track, track.w / 2, rgba(1, 1, 1, 0.10f * alpha));
+        fill_rect(renderer, thumb, thumb.w / 2, fade(ui->accent, alpha));
+    }
+
+    SDL_FRect progress = get_list_progress(ui, sheet);
+    if (progress.w) {
+        SDL_FRect cancel = get_list_cancel(ui, sheet);
+        float width = cancel.x - progress.x - 2 * u;
+        draw_any_text(ui->texts, renderer, list->progress_text, progress.x,
+                      progress.y + 2.6f * u, 2.5f * u, width, false, white);
+        SDL_FRect track = {progress.x, progress.y + 5.6f * u, width, 1.0f * u};
+        fill_rect(renderer, track, track.h / 2, rgba(1, 1, 1, 0.16f * alpha));
+        track.w = fmaxf(track.h, track.w * clamp01(list->progress));
+        fill_rect(renderer, track, track.h / 2, fade(ui->accent, alpha));
+        fill_rect(renderer, cancel, cancel.h / 2,
+                  rgba(1, 1, 1, (ui->hover == HIT_LIST_CANCEL ? 0.30f : 0.13f)
+                                    * alpha));
+        draw_icon(renderer, BUTTON_CLOSE, false, cancel.x + cancel.w / 2,
+                  cancel.y + cancel.h / 2, 0.6f * cancel.w, white);
+    }
+
+    for (int i = 0; i < SC_PHONE3D_LIST_BUTTONS && list->buttons[i]; ++i) {
+        render_text_button(ui, renderer, get_list_button(ui, sheet, i),
+                           list->buttons[i], ui->hover == HIT_LIST_BUTTON + i,
+                           alpha);
+    }
+}
+
+static void
 render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
     float u = ui->unit;
     uint64_t age = SDL_GetTicks() - ui->opened_at;
@@ -1787,23 +2595,40 @@ render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
     bool settings = ui->panel == SC_PHONE3D_PANEL_SETTINGS;
     bool tilt = ui->panel == SC_PHONE3D_PANEL_TILT;
     bool showcase = ui->panel == SC_PHONE3D_PANEL_SHOWCASE;
+    bool list = ui->panel == SC_PHONE3D_PANEL_LIST;
+    // the tile under the pointer is explained in the title
+    const struct sc_phone3d_list_item *tile = NULL;
+    if (list && ui->list.tiles && ui->hover >= HIT_LIST_ITEM) {
+        int index = (ui->hover - HIT_LIST_ITEM) / 2;
+        tile = index < ui->list.count ? &ui->list.items[index] : NULL;
+    }
     const char *category =
-        settings ? "Capture and window"
+        tile ? tile->label
+             : list ? ui->list.category
+             : settings ? "Capture and window"
                  : showcase ? "Video of the phone"
                  : tilt ? "Angle of the phone"
                  : ui->panel == SC_PHONE3D_PANEL_MODELS ? "Phone and color"
                                                         : "Choose skin";
     struct font small = {1.7f * u, 2.6f, 1.0f};
     struct font big = {3.1f * u, 2.0f, 0.75f};
-    float left = sheet.x + 5.5f * u;
-    float max_width = sheet.w - 17 * u;
+    float indent = list && ui->list.has_back ? 6 : 0; // beside the button
+    float left = sheet.x + (5.5f + indent) * u;
+    float max_width = sheet.w - (17 + indent) * u;
     draw_text(renderer, &small, category, left, sheet.y + 5 * u, max_width,
               fade(blend(ui->accent, rgba(1, 1, 1, 1), 0.25f), open));
 
     int count = get_card_count(ui);
     int named = ui->hover >= HIT_CARD ? ui->hover - HIT_CARD
                                       : get_selected_card(ui);
-    if (named >= 0 && named < count) {
+    if (list) {
+        bool detailed = tile && tile->detail;
+        draw_any_text(ui->texts, renderer,
+                      detailed ? tile->detail : ui->list.title, left,
+                      sheet.y + 9.6f * u, (detailed ? 3.2f : 4.2f) * u,
+                      max_width, true,
+                      rgba(1, 1, 1, 0.97f * open));
+    } else if (named >= 0 && named < count) {
         char name[64];
         get_card_name(ui, named, name, sizeof(name));
         draw_text(renderer, &big, name, left, sheet.y + 10 * u, max_width,
@@ -1852,6 +2677,9 @@ render_sheet(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
         render_tilt(ui, renderer, &sheet, open);
     } else if (showcase) {
         render_showcase(ui, renderer, &sheet, open);
+    } else if (list) {
+        render_list(ui, renderer, &sheet, open);
+        return;
     }
 
     float max_scroll = get_max_scroll(ui);
@@ -1912,6 +2740,136 @@ render_toast(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
 }
 
 static void
+render_bar(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
+    SDL_FRect bar = get_bar(ui);
+    if (!bar.w) {
+        return;
+    }
+    const struct sc_phone3d_bar *b = &ui->bar;
+    float u = ui->unit;
+    draw_glass(renderer, bar, (BAR_ROW_HEIGHT / 2 + BAR_PADDING) * u, u, 1);
+    if (b->title[0] && b->buttons[0]) {
+        SDL_FRect first = get_bar_button(ui, &bar, 0);
+        float x = bar.x + 4.5f * u;
+        draw_any_text(ui->texts, renderer, b->title, x,
+                      first.y + first.h / 2, 2.9f * u, first.x - x - u, true,
+                      rgba(1, 1, 1, 0.95f));
+    }
+    for (int i = 0; i < SC_PHONE3D_BAR_BUTTONS && b->buttons[i]; ++i) {
+        SDL_FRect r = get_bar_button(ui, &bar, i);
+        bool hovered = ui->hover == HIT_BAR_BUTTON + i;
+        if (b->selected >> i & 1) {
+            struct paint fill = gradient(get_accent_shade(ui, -0.05f, 1),
+                                         get_accent_shade(ui, 0.12f, 0.85f));
+            paint_rect(renderer, r, r.h / 2, &fill);
+        } else {
+            fill_rect(renderer, r, r.h / 2,
+                      rgba(1, 1, 1, hovered ? 0.24f : 0.10f));
+        }
+        struct font font = {BAR_FONT.height * u, BAR_FONT.tracking,
+                            BAR_FONT.weight};
+        float width = get_text_width(&font, b->buttons[i],
+                                     strlen(b->buttons[i]));
+        draw_text(renderer, &font, b->buttons[i], r.x + (r.w - width) / 2,
+                  r.y + r.h / 2, r.w, rgba(1, 1, 1, 0.95f));
+    }
+    for (int i = 0; i < SC_ANNOTATION_COLORS && b->color >= 0; ++i) {
+        SDL_FRect r = get_bar_color(ui, &bar, i);
+        const float *c = sc_annotation_colors[i];
+        bool chosen = i == b->color;
+        float inset = (chosen ? 1.1f : ui->hover == HIT_BAR_COLOR + i ? 0.2f
+                                                                      : 0.6f)
+                    * u;
+        SDL_FRect dot = {r.x + inset, r.y + inset, r.w - 2 * inset,
+                         r.h - 2 * inset};
+        fill_rect(renderer, dot, dot.w / 2, rgba(c[0], c[1], c[2], 1));
+        if (chosen) {
+            stroke_rect(renderer, r, r.w / 2, 0.4f * u, rgba(1, 1, 1, 1),
+                        rgba(1, 1, 1, 1));
+        }
+    }
+}
+
+// the keys touching the screen, where they touch it
+static void
+render_keys(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
+    if (!ui->keys || cosf(ui->phone->yaw) <= 0.1f) {
+        return;
+    }
+    float u = ui->unit;
+    for (int i = 0; i < ui->keys->count; ++i) {
+        const struct sc_game_key *key = &ui->keys->keys[i];
+        // from the frame to the content
+        float x = key->x;
+        float y = key->y;
+        switch (ui->orientation) {
+            case SC_ORIENTATION_0: break;
+            case SC_ORIENTATION_90: x = 1 - key->y; y = key->x; break;
+            case SC_ORIENTATION_180: x = 1 - key->x; y = 1 - key->y; break;
+            case SC_ORIENTATION_270: x = key->y; y = 1 - key->x; break;
+            case SC_ORIENTATION_FLIP_0: x = 1 - key->x; break;
+            case SC_ORIENTATION_FLIP_90: x = 1 - key->y; y = 1 - key->x; break;
+            case SC_ORIENTATION_FLIP_180: y = 1 - key->y; break;
+            default: x = key->y; y = key->x; break;
+        }
+        sc_phone3d_project(ui->phone, x, y, &x, &y);
+
+        const char *name = sc_game_keys_get_name(key);
+        struct font font = {1.9f * u, 2.0f, 0.95f};
+        float width = get_text_width(&font, name, strlen(name));
+        float h = 6.6f * u;
+        float w = fmaxf(h, width + 3.4f * u);
+        SDL_FRect r = {x - w / 2, y - h / 2, w, h};
+        fill_rect(renderer, r, h / 2,
+                  key->down ? fade(get_accent_shade(ui, 0, 1), 0.85f)
+                            : rgba(0.05f, 0.05f, 0.08f, 0.55f));
+        stroke_rect(renderer, r, h / 2, 0.25f * u, rgba(1, 1, 1, 0.7f),
+                    rgba(1, 1, 1, 0.4f));
+        draw_text(renderer, &font, name, x - width / 2, y, w,
+                  rgba(1, 1, 1, 0.95f));
+    }
+}
+
+// the battery and the connection
+static void
+render_status(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer,
+              const struct dock *dock) {
+    SDL_FRect r = dock->status;
+    if (!r.w) {
+        return;
+    }
+    float u = dock->unit;
+    draw_glass(renderer, r, 3.6f * u, u, 1);
+
+    float cx = r.x + r.w / 2;
+    SDL_FRect battery = {cx - 3.9f * u, r.y + 1.7f * u, 7.4f * u, 3.7f * u};
+    SDL_FRect tip = {battery.x + battery.w + 0.2f * u,
+                     battery.y + battery.h / 2 - 0.7f * u, 0.6f * u, 1.4f * u};
+    SDL_FColor color = ui->battery_charging ? rgba(0.20f, 0.78f, 0.40f, 1)
+                     : ui->battery_level <= 20 ? rgba(0.95f, 0.27f, 0.33f, 1)
+                     : rgba(1, 1, 1, 0.42f);
+    fill_rect(renderer, battery, 1.1f * u, rgba(1, 1, 1, 0.16f));
+    fill_rect(renderer, tip, 0.3f * u, rgba(1, 1, 1, 0.42f));
+    SDL_FRect level = battery;
+    level.w = fmaxf(2.2f * u, battery.w * ui->battery_level / 100);
+    fill_rect(renderer, level, 1.1f * u, color);
+
+    char text[8];
+    SDL_snprintf(text, sizeof(text), "%d", ui->battery_level);
+    struct font font = {1.7f * u, 1.8f, 1.1f};
+    float width = get_text_width(&font, text, strlen(text));
+    draw_text(renderer, &font, text, battery.x + (battery.w - width) / 2,
+              battery.y + battery.h / 2, r.w, rgba(1, 1, 1, 1));
+
+    if (ui->connection) {
+        struct font small = {1.15f * u, 1.9f, 0.9f};
+        width = get_text_width(&small, ui->connection, strlen(ui->connection));
+        draw_text(renderer, &small, ui->connection, cx - width / 2,
+                  r.y + 7.4f * u, r.w, rgba(1, 1, 1, 0.75f));
+    }
+}
+
+static void
 render_dock(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
     struct dock dock;
     if (!get_dock(ui, &dock)) {
@@ -1925,6 +2883,8 @@ render_dock(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
                        1);
         }
     }
+
+    render_status(ui, renderer, &dock);
 
     int tip = -1;
     for (int i = 0; i < BUTTON_COUNT; ++i) {
@@ -1941,7 +2901,8 @@ render_dock(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
                     && ui->panel == SC_PHONE3D_PANEL_SETTINGS)
             || (i == BUTTON_TILT && ui->panel == SC_PHONE3D_PANEL_TILT)
             || (i == BUTTON_SHOWCASE
-                    && ui->panel == SC_PHONE3D_PANEL_SHOWCASE);
+                    && ui->panel == SC_PHONE3D_PANEL_SHOWCASE)
+            || (i == BUTTON_TOOLS && ui->panel == SC_PHONE3D_PANEL_LIST);
         bool recording = i == BUTTON_RECORD && ui->recording_since;
         float cx = r.x + r.w / 2;
         float cy = r.y + r.h / 2;
@@ -2012,9 +2973,11 @@ sc_phone3d_ui_render(void *data, SDL_Renderer *renderer) {
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
+    render_keys(ui, renderer);
     if (ui->panel != SC_PHONE3D_PANEL_NONE) {
         render_sheet(ui, renderer);
     }
+    render_bar(ui, renderer);
     render_dock(ui, renderer);
     render_toast(ui, renderer);
 }
@@ -2054,7 +3017,8 @@ update_preview(struct sc_phone3d_ui *ui) {
     ui->preview_model = SC_PHONE3D_NO_PREVIEW;
     ui->preview_skin = SC_PHONE3D_NO_PREVIEW;
     ui->preview_color = SC_PHONE3D_NO_PREVIEW;
-    if (ui->panel == SC_PHONE3D_PANEL_NONE || ui->hover < HIT_SWATCH
+    if (ui->panel == SC_PHONE3D_PANEL_NONE
+            || ui->panel == SC_PHONE3D_PANEL_LIST || ui->hover < HIT_SWATCH
             || (ui->hover >= HIT_ROW && ui->hover < HIT_CARD)) {
         return;
     }
@@ -2088,7 +3052,9 @@ sc_phone3d_ui_hover(struct sc_phone3d_ui *ui, float x, float y) {
         hover = HIT_NONE;
     }
     // between two cards or two colors, keep the last one, not to flicker
-    if (hover == HIT_SHEET) {
+    if (hover == HIT_SHEET && ui->panel == SC_PHONE3D_PANEL_LIST) {
+        hover = HIT_NONE;
+    } else if (hover == HIT_SHEET) {
         SDL_FRect sheet = get_sheet(ui);
         float at = (y - sheet.y) / ui->unit;
         bool among_cards = at >= CARDS_TOP && at < CARDS_TOP + CARD_HEIGHT;
@@ -2160,6 +3126,48 @@ open_panel(struct sc_phone3d_ui *ui, enum sc_phone3d_panel panel) {
     }
 }
 
+struct sc_phone3d_bar *
+sc_phone3d_ui_open_bar(struct sc_phone3d_ui *ui, const char *title) {
+    struct sc_phone3d_bar *bar = &ui->bar;
+    bool top = bar->top; // where the user left it
+    memset(bar, 0, sizeof(*bar));
+    bar->shown = true;
+    bar->top = top;
+    bar->color = -1;
+    SDL_utf8strlcpy(bar->title, title, sizeof(bar->title));
+    sc_phone3d_ui_close_panel(ui);
+    ui->hover = HIT_NONE;
+    ui->pressed = HIT_NONE;
+    return bar;
+}
+
+void
+sc_phone3d_ui_close_bar(struct sc_phone3d_ui *ui) {
+    ui->bar.shown = false;
+    ui->hover = HIT_NONE;
+    ui->pressed = HIT_NONE;
+}
+
+void
+sc_phone3d_ui_open_list(struct sc_phone3d_ui *ui) {
+    if (ui->panel != SC_PHONE3D_PANEL_LIST) {
+        open_panel(ui, SC_PHONE3D_PANEL_LIST);
+    }
+    ui->scroll = 0;
+    ui->scroll_target = 0;
+    // the content under the pointer has changed
+    ui->hover = HIT_NONE;
+    ui->pressed = HIT_NONE;
+}
+
+void
+sc_phone3d_ui_open_showcase(struct sc_phone3d_ui *ui) {
+    open_panel(ui, SC_PHONE3D_PANEL_SHOWCASE);
+    // the content under the pointer has changed
+    ui->hover = HIT_NONE;
+    ui->pressed = HIT_NONE;
+}
+
 void
 sc_phone3d_ui_close_panel(struct sc_phone3d_ui *ui) {
     if (ui->panel == SC_PHONE3D_PANEL_NONE) {
@@ -2213,6 +3221,26 @@ sc_phone3d_ui_release(struct sc_phone3d_ui *ui, float x, float y) {
 
     if (pressed == HIT_CLOSE_SHEET) {
         sc_phone3d_ui_close_panel(ui);
+    } else if (pressed >= HIT_LIST_ITEM) {
+        int id = pressed - HIT_LIST_ITEM;
+        action.type = id % 2 ? SC_PHONE3D_ACTION_LIST_ITEM_BUTTON
+                             : SC_PHONE3D_ACTION_LIST_ITEM;
+        action.index = id / 2;
+    } else if (pressed >= HIT_BAR_COLOR) {
+        action.type = SC_PHONE3D_ACTION_BAR_COLOR;
+        action.index = pressed - HIT_BAR_COLOR;
+    } else if (pressed >= HIT_BAR_BUTTON) {
+        action.type = SC_PHONE3D_ACTION_BAR_BUTTON;
+        action.index = pressed - HIT_BAR_BUTTON;
+    } else if (pressed == HIT_BAR) {
+        ui->bar.top = !ui->bar.top;
+    } else if (pressed >= HIT_LIST_BUTTON) {
+        action.type = SC_PHONE3D_ACTION_LIST_BUTTON;
+        action.index = pressed - HIT_LIST_BUTTON;
+    } else if (pressed == HIT_LIST_CANCEL) {
+        action.type = SC_PHONE3D_ACTION_LIST_CANCEL;
+    } else if (pressed == HIT_LIST_BACK) {
+        action.type = SC_PHONE3D_ACTION_LIST_BACK;
     } else if (pressed >= HIT_CARD) {
         int card = pressed - HIT_CARD;
         if (ui->panel == SC_PHONE3D_PANEL_MODELS) {
@@ -2280,6 +3308,14 @@ sc_phone3d_ui_release(struct sc_phone3d_ui *ui, float x, float y) {
             case BUTTON_FULLSCREEN:
                 action.type = SC_PHONE3D_ACTION_FULLSCREEN;
                 break;
+            case BUTTON_TOOLS:
+                if (ui->panel == SC_PHONE3D_PANEL_LIST) {
+                    sc_phone3d_ui_close_panel(ui);
+                } else {
+                    // the list must be filled first
+                    action.type = SC_PHONE3D_ACTION_OPEN_TOOLS;
+                }
+                break;
             case BUTTON_SETTINGS:
                 toggle_panel(ui, SC_PHONE3D_PANEL_SETTINGS);
                 break;
@@ -2306,7 +3342,9 @@ sc_phone3d_ui_scroll(struct sc_phone3d_ui *ui, float steps) {
         return;
     }
 
-    float target = ui->scroll_target + steps * (CARD_WIDTH + CARD_GAP) / 2;
+    float step = ui->panel == SC_PHONE3D_PANEL_LIST
+               ? get_list_row_height(&ui->list) : (CARD_WIDTH + CARD_GAP) / 2;
+    float target = ui->scroll_target + steps * step;
     ui->scroll_target = fminf(get_max_scroll(ui), fmaxf(0, target));
     if (!ui->stepped_at) {
         ui->stepped_at = SDL_GetTicks();
@@ -2356,6 +3394,9 @@ sc_phone3d_ui_is_animating(const struct sc_phone3d_ui *ui) {
     uint64_t age = SDL_GetTicks() - ui->opened_at;
     uint64_t opening =
         60 + get_card_count(ui) * CARD_DELAY + OPEN_DURATION + 50;
+    if (ui->panel == SC_PHONE3D_PANEL_LIST && ui->list.tiles) {
+        opening += ui->list.count * TILE_DELAY;
+    }
     return age < opening || ui->scroll != ui->scroll_target;
 }
 

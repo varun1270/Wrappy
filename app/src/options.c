@@ -92,6 +92,7 @@ const struct wrappy_options wrappy_options_default = {
     .phone_3d = false,
     .phone_model = NULL,
     .phone_skin = NULL,
+    .follow_input = false,
     .mipmaps = true,
     .stay_awake = false,
     .force_adb_forward = false,

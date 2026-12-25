@@ -54,7 +54,7 @@ struct sc_phone3d {
 
     // created on first rendering
     SDL_Texture *back_texture;
-    SDL_Texture *lens_texture;
+    SDL_Texture *camera_plate_texture;
     SDL_Texture *flash_texture;
     SDL_Texture *back_reflection;
     SDL_Texture *screen_reflection;

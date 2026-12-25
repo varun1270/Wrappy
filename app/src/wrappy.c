@@ -199,6 +199,27 @@ sc_live_recorder_on_ended(struct sc_live_recorder *lr, bool success,
     (void) ok; // ignore failure
 }
 
+// Read the input events given by another window (--follow-input)
+static int SDLCALL
+run_follow_input(void *data) {
+    (void) data;
+    char line[4096]; // enough for the longest text injected
+    while (fgets(line, sizeof(line), stdin)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        char *copy = strdup(line);
+        if (!copy) {
+            LOG_OOM();
+            break;
+        }
+        if (!sc_push_event_with_data(SC_EVENT_PHONE3D_FOLLOW, copy)) {
+            free(copy);
+            break;
+        }
+    }
+    LOGD("No more input to follow");
+    return 0;
+}
+
 static void
 sc_video_demuxer_on_ended(struct sc_demuxer *demuxer,
                           enum sc_demuxer_status status, void *userdata) {
@@ -834,6 +855,7 @@ aoa_complete:
             .flex_display = options->flex_display,
             .controller = controller,
             .fp = fp,
+            .serial = serial,
             .kp = kp,
             .mp = mp,
             .gp = gp,
@@ -1054,6 +1076,18 @@ aoa_complete:
         if (!sc_controller_push_msg(controller, &msg)) {
             LOGW("Could not request start app '%s'", name);
             free(name);
+        }
+    }
+
+    if (options->follow_input) {
+        // It may be blocked in a read, so it is never joined: it ends with the
+        // process
+        SDL_Thread *thread =
+            SDL_CreateThread(run_follow_input, "wrappy-follow", NULL);
+        if (thread) {
+            SDL_DetachThread(thread);
+        } else {
+            LOGW("Could not follow the input: %s", SDL_GetError());
         }
     }
 

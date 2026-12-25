@@ -71,6 +71,10 @@ void
 sc_input_manager_init(struct sc_input_manager *im,
                       const struct sc_input_manager_params *params);
 
+// Install the file if it is an APK, or push it to the device
+void
+sc_input_manager_send_file(struct sc_input_manager *im, const char *path);
+
 void
 sc_input_manager_handle_event(struct sc_input_manager *im,
                               const SDL_Event *event);

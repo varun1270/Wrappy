@@ -22,6 +22,7 @@
 #include "phone3d.h"
 #include "phone3d_menu.h"
 #include "phone3d_settings.h"
+#include "phone3d_tools.h"
 #include "phone3d_ui.h"
 #include "showcase.h"
 #include "texture.h"
@@ -89,6 +90,9 @@ struct sc_screen {
     struct sc_phone3d_settings phone_settings;
     struct sc_phone3d_ui phone_ui;
     struct sc_phone3d_menu phone_menu;
+    struct sc_phone3d_tools phone_tools;
+    bool has_phone_tools; // the device can be controlled
+    bool text_input; // the texts are for the device
     int phone_skin_shown; // the skin on the phone, which may be a preview
     SDL_TimerID phone_tick; // the next animation step, or 0
     uint32_t phone_tick_delay;
@@ -98,6 +102,7 @@ struct sc_screen {
     bool live_record_stopping; // the user asked to stop
     struct sc_showcase showcase;
     struct sc_showcase showcase_preview;
+    SDL_Texture *showcase_background;
     struct sc_showcase_touch showcase_touch;
     bool showcase_recording; // the encoder is running
     struct sc_video_encoder showcase_encoder;
@@ -105,6 +110,7 @@ struct sc_screen {
     uint64_t showcase_since; // in milliseconds
     SDL_TimerID showcase_timer;
     SDL_AtomicInt showcase_frame_requested; // the event is in the queue
+    SDL_AtomicInt showcase_frames_skipped;
     SDL_TimerID rotate_timer; // waiting for the device to rotate, or 0
     bool rotate_from_landscape;
 
@@ -152,6 +158,7 @@ struct sc_screen_params {
 
     struct sc_controller *controller;
     struct sc_file_pusher *fp;
+    const char *serial;
     struct sc_key_processor *kp;
     struct sc_mouse_processor *mp;
     struct sc_gamepad_processor *gp;
@@ -195,6 +202,11 @@ struct sc_screen_params {
 // initialize screen, create window, renderer and texture (window is hidden)
 bool
 sc_screen_init(struct sc_screen *screen, const struct sc_screen_params *params);
+
+// Return the directory of the device where the files must be sent, to be freed
+// by free(), or NULL for the default one
+char *
+sc_screen_get_push_target(const struct sc_screen *screen);
 
 // request to interrupt any inner thread
 // must be called before sc_screen_join()

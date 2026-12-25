@@ -1138,15 +1138,13 @@ is_apk(const char *file) {
     return ext && !strcmp(ext, ".apk");
 }
 
-static void
-sc_input_manager_process_file(struct sc_input_manager *im,
-                              const SDL_DropEvent *event) {
+void
+sc_input_manager_send_file(struct sc_input_manager *im, const char *path) {
     if (im->camera || !im->controller || im->disconnected) {
         return;
     }
 
-    assert(event->type == SDL_EVENT_DROP_FILE);
-    char *file = strdup(event->data);
+    char *file = strdup(path);
     if (!file) {
         LOG_OOM();
         return;
@@ -1158,9 +1156,12 @@ sc_input_manager_process_file(struct sc_input_manager *im,
     } else {
         action = SC_FILE_PUSHER_ACTION_PUSH_FILE;
     }
-    bool ok = sc_file_pusher_request(im->fp, action, file);
+    char *target = action == SC_FILE_PUSHER_ACTION_PUSH_FILE
+                 ? sc_screen_get_push_target(im->screen) : NULL;
+    bool ok = sc_file_pusher_request_to(im->fp, action, file, target);
     if (!ok) {
         free(file);
+        free(target);
     }
 }
 
@@ -1212,7 +1213,7 @@ sc_input_manager_handle_event(struct sc_input_manager *im,
             sc_input_manager_process_gamepad_button(im, &event->gbutton);
             break;
         case SDL_EVENT_DROP_FILE:
-            sc_input_manager_process_file(im, &event->drop);
+            sc_input_manager_send_file(im, event->drop.data);
             break;
         case SC_EVENT_DEVICE_DISCONNECTED:
             sc_input_manager_on_device_disconnected(im);

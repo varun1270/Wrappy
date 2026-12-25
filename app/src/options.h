@@ -337,6 +337,7 @@ struct wrappy_options {
     bool phone_3d;
     const char *phone_model;
     const char *phone_skin;
+    bool follow_input;
     bool mipmaps;
     bool stay_awake;
     bool force_adb_forward;

@@ -13,9 +13,9 @@
 // top edges
 
 // the camera bar of the Pixel, a pill
-#define SC_PHONE3D_BAR_TOP 24.2f
+#define SC_PHONE3D_BAR_TOP 25.1f
 #define SC_PHONE3D_BAR_HALF_WIDTH 32.6f
-#define SC_PHONE3D_BAR_HALF_HEIGHT 10.85f
+#define SC_PHONE3D_BAR_HALF_HEIGHT 11.20f
 
 // the flat top of the camera plateau of the iPhone
 #define SC_PHONE3D_PLATEAU_LEFT 35.93f
@@ -39,17 +39,10 @@ sc_phone3d_skin_create_back(SDL_Renderer *renderer,
 // how much darker the metal is at the bottom than in the middle of the phone
 #define SC_PHONE3D_METAL_FALLOFF 0.10f
 
-// half of the side of the tiles of the lens texture, in millimeters
-#define SC_PHONE3D_GALAXY_LENS_EXTENTS 7.7f, 4.25f, 4.25f
-#define SC_PHONE3D_PIXEL_LENS_EXTENTS 3.7f, 5.8f, 5.2f
-#define SC_PHONE3D_IPHONE_LENS_EXTENTS 7.05f, 7.05f, 7.05f
-
-// The lenses of the phone: SC_PHONE3D_LENS_TILES squares side by side, each one
-// filled by the circle of a lens
-#define SC_PHONE3D_LENS_TILES 3
+// The lettering and fittings beneath a shared round camera cover.
 SDL_Texture *
-sc_phone3d_skin_create_lens(SDL_Renderer *renderer,
-                            const struct sc_phone3d_model *model);
+sc_phone3d_skin_create_camera_plate(SDL_Renderer *renderer,
+                                   const struct sc_phone3d_model *model);
 
 // Reflections on the glass are textures, mapped by the distance d to the middle
 // of the reflection, so that they stay smooth: the coordinate x of the texture

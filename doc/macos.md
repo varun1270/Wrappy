@@ -4,6 +4,17 @@
 
 Wrappy is built from source. Follow [build.md](build.md) to build and install it.
 
+To get an app that you can open from Finder, Launchpad or Spotlight:
+
+```bash
+release/build_macos_app.sh build/server/wrappy-server
+ditto build-macos-app/dist/Wrappy.app /Applications/Wrappy.app
+```
+
+It opens your phone with `--phone-3d`, and writes its log to
+`~/Library/Logs/Wrappy.log`. It uses the libraries installed by Homebrew: if it
+stops opening after a Homebrew upgrade, run these commands again.
+
 
 ## Run
 

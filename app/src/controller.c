@@ -1,6 +1,7 @@
 #include "controller.h"
 
 #include <assert.h>
+#include <SDL3/SDL_init.h>
 
 #include "util/log.h"
 
@@ -57,6 +58,8 @@ sc_controller_init(struct sc_controller *controller, sc_socket control_socket,
     }
 
     controller->control_socket = control_socket;
+    controller->observer = NULL;
+    controller->observer_userdata = NULL;
     controller->stopped = false;
 
     controller->resize_display.width = 0;
@@ -97,6 +100,11 @@ sc_controller_push_msg(struct sc_controller *controller,
                        const struct sc_control_msg *msg) {
     // RESIZE_DISPLAY messages are handled separately
     assert(msg->type != SC_CONTROL_MSG_TYPE_RESIZE_DISPLAY);
+
+    // only from the main thread, not to need a lock for the observer
+    if (SDL_IsMainThread() && controller->observer) {
+        controller->observer(msg, controller->observer_userdata);
+    }
 
     bool pushed = false;
 

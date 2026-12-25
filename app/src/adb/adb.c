@@ -13,6 +13,7 @@
 #include "util/log.h"
 #include "util/process_intr.h"
 #include "util/str.h"
+#include "util/strbuf.h"
 
 /* Convenience macro to expand:
  *
@@ -350,6 +351,111 @@ sc_adb_install(struct sc_intr *intr, const char *serial, const char *local,
     sc_pid pid = sc_adb_execute(argv, flags);
 
     return process_check_success_intr(intr, pid, "adb install", flags);
+}
+
+bool
+sc_adb_pull(struct sc_intr *intr, const char *serial, const char *remote,
+            const char *local, unsigned flags) {
+    assert(serial);
+    const char *const argv[] =
+        SC_ADB_COMMAND("-s", serial, "pull", remote, local);
+
+    sc_pid pid = sc_adb_execute(argv, flags);
+
+    return process_check_success_intr(intr, pid, "adb pull", flags);
+}
+
+// read the whole output of a command
+static char *
+read_output(struct sc_intr *intr, const char *const argv[], const char *name,
+            size_t *len, unsigned flags) {
+#define MAX_OUTPUT_LEN (64 << 20)
+    sc_pipe pout;
+    sc_pid pid = sc_adb_execute_p(argv, flags, &pout);
+    if (pid == SC_PROCESS_NONE) {
+        LOGE("Could not execute \"%s\"", name);
+        return NULL;
+    }
+
+    size_t cap = 4096;
+    size_t size = 0;
+    char *buf = malloc(cap);
+    bool ok = buf;
+    while (ok) {
+        if (size + 1 == cap) {
+            char *grown = cap < MAX_OUTPUT_LEN ? realloc(buf, 2 * cap) : NULL;
+            if (!grown) {
+                LOGE("The output of \"%s\" is too long", name);
+                ok = false;
+                break;
+            }
+            buf = grown;
+            cap *= 2;
+        }
+        ssize_t r =
+            sc_pipe_read_intr(intr, pid, pout, &buf[size], cap - size - 1);
+        if (r <= 0) {
+            ok = !r;
+            break;
+        }
+        size += r;
+    }
+    if (!ok) {
+        // do not wait for the end of a command nobody reads
+        sc_process_terminate(pid);
+    }
+    sc_pipe_close(pout);
+
+    ok &= process_check_success_intr(intr, pid, name, flags);
+    if (!ok) {
+        free(buf);
+        return NULL;
+    }
+    buf[size] = '\0';
+    if (len) {
+        *len = size;
+    }
+    return buf;
+}
+
+char *
+sc_adb_shell(struct sc_intr *intr, const char *serial, const char *command,
+             size_t *len, unsigned flags) {
+    assert(serial);
+    const char *const argv[] = SC_ADB_COMMAND("-s", serial, "shell", command);
+    return read_output(intr, argv, "adb shell", len, flags);
+}
+
+char *
+sc_adb_get_output(struct sc_intr *intr, const char *const args[],
+                  unsigned flags) {
+    const char *argv[16] = {sc_adb_get_executable()};
+    unsigned count = 1;
+    for (; *args; ++args) {
+        assert(count < ARRAY_LEN(argv) - 1);
+        argv[count++] = *args;
+    }
+    argv[count] = NULL;
+    return read_output(intr, argv, "adb", NULL, flags);
+}
+
+char *
+sc_adb_quote(const char *arg) {
+    struct sc_strbuf buf;
+    if (!sc_strbuf_init(&buf, strlen(arg) + 3)) {
+        return NULL;
+    }
+    bool ok = sc_strbuf_append_char(&buf, '\'');
+    for (; ok && *arg; ++arg) {
+        ok = *arg == '\'' ? sc_strbuf_append_staticstr(&buf, "'\\''")
+                          : sc_strbuf_append_char(&buf, *arg);
+    }
+    ok = ok && sc_strbuf_append_char(&buf, '\'');
+    if (!ok) {
+        free(buf.s);
+        return NULL;
+    }
+    return buf.s;
 }
 
 bool

@@ -165,11 +165,66 @@ static void test_stop_without_key_frame(void) {
     SDL_RemovePath(FILENAME);
 }
 
+static void test_replay(void) {
+    static const struct sc_live_recorder_callbacks cbs = {
+        .on_ended = on_ended,
+    };
+    struct sc_live_recorder lr;
+    bool ok = sc_live_recorder_init(&lr, &cbs, NULL);
+    assert(ok);
+    struct sc_packet_sink *sink = &lr.video_packet_sink;
+    enum sc_record_format format = SC_RECORD_FORMAT_MKV;
+
+    open_video(&lr);
+    push(sink, 1000000, false); // not decodable
+    assert(!sc_live_recorder_save_replay(&lr, FILENAME, format, true));
+
+    // one packet per second, one key frame every 10 seconds
+    for (int i = 0; i <= 45; ++i) {
+        push(sink, 2000000 + i * 1000000, i % 10 == 0);
+    }
+    // from the last key frame before the 30 last seconds
+    ok = sc_live_recorder_save_replay(&lr, FILENAME, format, true);
+    assert(ok);
+    int width;
+    assert(count_packets(&width) == 36); // from 10 to 45
+
+    // the packets are kept, and a recording may be in progress
+    ok = sc_live_recorder_start(&lr, "test_live_recorder2.mkv", format, false);
+    assert(ok);
+    push(sink, 50000000, true);
+    ok = sc_live_recorder_save_replay(&lr, FILENAME, format, true);
+    assert(ok);
+    assert(count_packets(&width) == 37); // the key frame at 12s is kept
+    sc_live_recorder_stop(&lr);
+    sc_live_recorder_finish(&lr);
+    assert(ended_success);
+    SDL_RemovePath("test_live_recorder2.mkv");
+
+    // the previous images do not have the same size
+    struct sc_stream_session session = {
+        .video = {.width = 640, .height = 320},
+    };
+    sink->ops->push_session(sink, &session);
+    assert(!sc_live_recorder_save_replay(&lr, FILENAME, format, true));
+    push(sink, 51000000, true);
+    push(sink, 52000000, false);
+    ok = sc_live_recorder_save_replay(&lr, FILENAME, format, true);
+    assert(ok);
+    assert(count_packets(&width) == 2);
+    assert(width == 640);
+
+    sink->ops->close(sink);
+    sc_live_recorder_destroy(&lr);
+    SDL_RemovePath(FILENAME);
+}
+
 int main(int argc, char *argv[]) {
     (void) argc;
     (void) argv;
 
     test_record_twice();
     test_stop_without_key_frame();
+    test_replay();
     return 0;
 }

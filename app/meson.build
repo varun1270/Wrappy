@@ -1,11 +1,13 @@
 src = [
     'src/main.c',
+    'src/annotations.c',
     'src/adb/adb.c',
     'src/adb/adb_device.c',
     'src/adb/adb_parser.c',
     'src/adb/adb_tunnel.c',
     'src/audio_player.c',
     'src/audio_regulator.c',
+    'src/bug_report.c',
     'src/cli.c',
     'src/clock.c',
     'src/compat.c',
@@ -13,30 +15,39 @@ src = [
     'src/controller.c',
     'src/decoder.c',
     'src/demuxer.c',
+    'src/device_info.c',
     'src/device_msg.c',
+    'src/device_tasks.c',
     'src/disconnect.c',
     'src/egl.c',
     'src/events.c',
     'src/file_pusher.c',
     'src/fps_counter.c',
     'src/frame_buffer.c',
+    'src/game_keys.c',
     'src/hwdec.c',
     'src/icon.c',
     'src/input_manager.c',
     'src/keyboard_sdk.c',
     'src/live_recorder.c',
+    'src/macro.c',
     'src/mouse_capture.c',
     'src/mouse_sdk.c',
     'src/opengl.c',
     'src/options.c',
     'src/packet_merger.c',
     'src/phone3d.c',
+    'src/phone3d_backs.c',
     'src/phone3d_capture.c',
+    'src/phone3d_list.c',
     'src/phone3d_menu.c',
     'src/phone3d_model.c',
+    'src/phone3d_paint.c',
     'src/phone3d_settings.c',
     'src/phone3d_skin.c',
+    'src/phone3d_tools.c',
     'src/phone3d_ui.c',
+    'src/qr_code.c',
     'src/showcase.c',
     'src/video_encoder.c',
     'src/receiver.c',
@@ -45,6 +56,7 @@ src = [
     'src/screen.c',
     'src/sdl_hints.c',
     'src/server.c',
+    'src/text_image.c',
     'src/texture.c',
     'src/version.c',
     'src/video_regulator.c',
@@ -110,6 +122,14 @@ else
     if host_machine.system() == 'darwin'
         feature_test_macros += '-D_DARWIN_C_SOURCE'
     endif
+endif
+
+if host_machine.system() == 'darwin'
+    # only available in Objective-C
+    add_languages('objc')
+    src += [ 'src/text_recognition.m' ]
+else
+    src += [ 'src/text_recognition.c' ]
 endif
 
 
@@ -188,6 +208,12 @@ endif
 if host_machine.system() == 'windows'
     dependencies += cc.find_library('mingw32')
     dependencies += cc.find_library('ws2_32')
+endif
+
+if host_machine.system() == 'darwin'
+    dependencies += dependency('appleframeworks',
+                               modules: ['CoreFoundation', 'CoreGraphics',
+                                         'CoreText', 'Foundation', 'Vision'])
 endif
 
 check_functions = [
@@ -318,6 +344,11 @@ if get_option('buildtype') == 'debug'
             'src/util/str.c',
             'src/util/strbuf.c',
         ]],
+        ['test_device_info', [
+            'tests/test_device_info.c',
+            'src/device_info.c',
+            'src/util/log.c',
+        ]],
         ['test_device_msg_deserialize', [
             'tests/test_device_msg_deserialize.c',
             'src/device_msg.c',
@@ -341,9 +372,13 @@ if get_option('buildtype') == 'debug'
         ['test_phone3d', [
             'tests/test_phone3d.c',
             'src/phone3d.c',
+            'src/phone3d_backs.c',
             'src/phone3d_model.c',
+            'src/phone3d_paint.c',
             'src/phone3d_skin.c',
             'src/util/log.c',
+            'src/util/thread.c',
+            'src/util/tick.c',
         ]],
         ['test_phone3d_capture', [
             'tests/test_phone3d_capture.c',
@@ -358,7 +393,9 @@ if get_option('buildtype') == 'debug'
             'src/live_recorder.c',
             'src/options.c',
             'src/phone3d.c',
+            'src/phone3d_backs.c',
             'src/phone3d_model.c',
+            'src/phone3d_paint.c',
             'src/phone3d_skin.c',
             'src/recorder.c',
             'src/showcase.c',
@@ -369,6 +406,20 @@ if get_option('buildtype') == 'debug'
             'src/util/thread.c',
             'src/util/tick.c',
             'src/video_encoder.c',
+        ]],
+        ['test_macro', [
+            'tests/test_macro.c',
+            'src/control_msg.c',
+            'src/game_keys.c',
+            'src/macro.c',
+            'src/util/log.c',
+            'src/util/str.c',
+            'src/util/strbuf.c',
+        ]],
+        ['test_qr_code', [
+            'tests/test_qr_code.c',
+            'src/qr_code.c',
+            'src/util/log.c',
         ]],
         ['test_strbuf', [
             'tests/test_strbuf.c',

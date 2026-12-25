@@ -71,6 +71,42 @@ sc_adb_install(struct sc_intr *intr, const char *serial, const char *local,
                unsigned flags);
 
 /**
+ * Execute `adb pull <remote> <local>`
+ */
+bool
+sc_adb_pull(struct sc_intr *intr, const char *serial, const char *remote,
+            const char *local, unsigned flags);
+
+/**
+ * Execute `adb shell <command>` and return its output
+ *
+ * The command is interpreted by the shell of the device: any argument which is
+ * not a constant must be quoted by sc_adb_quote().
+ *
+ * Return a NUL-terminated string to be freed by the caller, or NULL on error
+ * (including if the command fails). If `len` is not NULL, it is set to the
+ * length of the output.
+ */
+char *
+sc_adb_shell(struct sc_intr *intr, const char *serial, const char *command,
+             size_t *len, unsigned flags);
+
+/**
+ * Execute adb with these arguments (without device), and return its output
+ */
+char *
+sc_adb_get_output(struct sc_intr *intr, const char *const args[],
+                  unsigned flags);
+
+/**
+ * Quote an argument for the shell of the device
+ *
+ * Return a string to be freed by the caller, or NULL on error.
+ */
+char *
+sc_adb_quote(const char *arg);
+
+/**
  * Execute `adb tcpip <port>`
  */
 bool

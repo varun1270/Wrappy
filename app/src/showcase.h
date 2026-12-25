@@ -28,7 +28,8 @@ enum sc_showcase_motion {
     SC_SHOWCASE_MOTION_COUNT,
 };
 
-#define SC_SHOWCASE_BACKGROUND_COUNT 6
+#define SC_SHOWCASE_BACKGROUND_IMAGE 6
+#define SC_SHOWCASE_BACKGROUND_COUNT 7
 
 struct sc_showcase_background {
     const char *id;
@@ -92,6 +93,6 @@ sc_showcase_render(struct sc_showcase *showcase, SDL_Renderer *renderer,
                    uint64_t elapsed, struct sc_phone3d *phone,
                    struct sc_size content_size, SDL_Texture *texture,
                    const struct sc_size *frame_size,
-                   enum sc_orientation orientation);
+                   enum sc_orientation orientation, SDL_Texture *background);
 
 #endif

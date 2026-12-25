@@ -30,9 +30,10 @@ sc_phone3d_capture_get_path(const char *dir, const char *prefix,
         }
         char name[128];
         SDL_snprintf(name, sizeof(name),
-                     "%s-%04d-%02d-%02d-%02d%02d%02d%s.%s", prefix, date.year,
+                     "%s-%04d-%02d-%02d-%02d%02d%02d%s%s%s", prefix, date.year,
                      date.month, date.day, date.hour, date.minute, date.second,
-                     suffix, extension);
+                     suffix, extension ? "." : "",
+                     extension ? extension : "");
 
         char *path = sc_file_build_path(dir, name);
         if (!path || !SDL_GetPathInfo(path, NULL)) {

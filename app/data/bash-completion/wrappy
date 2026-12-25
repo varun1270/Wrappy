@@ -113,6 +113,7 @@ _wrappy() {
         -w --stay-awake
         --window-borderless
         --phone-3d
+        --follow-input
         --phone-model=
         --phone-skin=
         --window-title=
@@ -178,7 +179,7 @@ _wrappy() {
             return
             ;;
         --phone-model)
-            COMPREPLY=($(compgen -W 's26-ultra pixel-10-pro iphone-17-pro' -- "$cur"))
+            COMPREPLY=($(compgen -W 's26-ultra pixel-10-pro iphone-17-pro nothing-phone-3 xiaomi-15-ultra vivo-x300-ultra find-x9-ultra' -- "$cur"))
             return
             ;;
         --phone-skin)

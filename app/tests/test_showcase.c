@@ -12,7 +12,7 @@
 #include "video_encoder.h"
 
 #define FILENAME "test_showcase.mp4"
-#define FRAMES 30
+#define FRAMES 60
 
 static void test_motion(void) {
     for (int i = 0; i < SC_SHOWCASE_MOTION_COUNT; ++i) {
@@ -31,6 +31,51 @@ static void test_motion(void) {
             pitch = next_pitch;
         }
     }
+}
+
+static void test_image_background(void) {
+    SDL_Surface *canvas = SDL_CreateSurface(100, 100, SDL_PIXELFORMAT_RGBA32);
+    assert(canvas);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(canvas);
+    assert(renderer);
+    SDL_Surface *image = SDL_CreateSurface(200, 100, SDL_PIXELFORMAT_RGBA32);
+    assert(image);
+    SDL_FillSurfaceRect(image, NULL, SDL_MapSurfaceRGB(image, 25, 150, 210));
+    SDL_Texture *background = SDL_CreateTextureFromSurface(renderer, image);
+    assert(background);
+    SDL_DestroySurface(image);
+
+    struct sc_phone3d phone;
+    sc_phone3d_init(&phone);
+    sc_phone3d_set_model(&phone, &sc_phone3d_models[0]);
+    struct sc_showcase showcase;
+    sc_showcase_init(&showcase);
+    struct sc_showcase_config config = {
+        .shape = SC_SHOWCASE_SHAPE_SQUARE,
+        .motion = SC_SHOWCASE_MOTION_STILL,
+        .background = SC_SHOWCASE_BACKGROUND_IMAGE,
+    };
+    struct sc_showcase_touch touch = {0};
+    struct sc_size size = {100, 100};
+    struct sc_size content = {1080, 2400};
+    bool ok = sc_showcase_render(&showcase, renderer, size, &config, &touch,
+                                 0, 0, &phone, content, NULL, NULL,
+                                 SC_ORIENTATION_0, background);
+    assert(ok);
+    ok = SDL_SetRenderTarget(renderer, showcase.target);
+    assert(ok);
+    SDL_Surface *pixels = SDL_RenderReadPixels(renderer, NULL);
+    assert(pixels);
+    Uint8 r, g, b, a;
+    assert(SDL_ReadSurfacePixel(pixels, 0, 0, &r, &g, &b, &a));
+    assert(r == 25 && g == 150 && b == 210);
+    SDL_DestroySurface(pixels);
+    SDL_SetRenderTarget(renderer, NULL);
+    sc_showcase_destroy(&showcase);
+    sc_phone3d_destroy(&phone);
+    SDL_DestroyTexture(background);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(canvas);
 }
 
 static bool ended_success;
@@ -149,7 +194,8 @@ static void test_record_rendered(void) {
         while (!sc_video_encoder_is_ready(&encoder)) {
             SDL_Delay(1);
         }
-        sc_video_encoder_push(&encoder, image, 5000000 + i * 20000);
+        sc_video_encoder_push(&encoder, image,
+                              5000000 + (int64_t) i * 1000000 / 60);
         if (i == FRAMES / 2) {
             // rotating the device does not end the recording
             struct sc_stream_session session = {
@@ -171,8 +217,8 @@ static void test_record_rendered(void) {
     // limited range
     assert(first < 24);
     assert(last > 225);
-    // 29 images of 20 ms, and an arbitrary duration for the last one
-    assert(llabs(duration - 680000) < 40000);
+    // 59 intervals at 60 fps, and an arbitrary duration for the last image
+    assert(llabs(duration - 1083333) < 40000);
 
     sink->ops->close(sink);
     sc_live_recorder_destroy(&lr);
@@ -184,6 +230,7 @@ int main(int argc, char *argv[]) {
     (void) argv;
 
     test_motion();
+    test_image_background();
     test_record_rendered();
     return 0;
 }

@@ -11,6 +11,8 @@
 // Return the path of a new file in dir (created if necessary), named after the
 // current date, or NULL on error
 //
+// The extension is NULL for a directory (which is not created).
+//
 // The result must be freed by the caller using free().
 char *
 sc_phone3d_capture_get_path(const char *dir, const char *prefix,

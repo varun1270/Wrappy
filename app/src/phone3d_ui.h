@@ -6,7 +6,9 @@
 #include <stdbool.h>
 #include <SDL3/SDL.h>
 
+#include "game_keys.h"
 #include "phone3d.h"
+#include "phone3d_list.h"
 #include "phone3d_settings.h"
 
 // The interface of the 3D phone: a dock of glass buttons beside it, and a sheet
@@ -46,6 +48,14 @@ enum sc_phone3d_action_type {
     SC_PHONE3D_ACTION_SHOWCASE_MOTION, // enum sc_showcase_motion
     SC_PHONE3D_ACTION_SHOWCASE_TAPS, // 1 to highlight them, 0 otherwise
     SC_PHONE3D_ACTION_SHOWCASE_BACKGROUND, // index in sc_showcase_backgrounds
+    SC_PHONE3D_ACTION_OPEN_TOOLS,
+    SC_PHONE3D_ACTION_LIST_ITEM, // index in the items of the list
+    SC_PHONE3D_ACTION_LIST_ITEM_BUTTON, // index in the items of the list
+    SC_PHONE3D_ACTION_LIST_BUTTON, // index in the buttons of the list
+    SC_PHONE3D_ACTION_LIST_BACK,
+    SC_PHONE3D_ACTION_LIST_CANCEL, // stop what is in progress
+    SC_PHONE3D_ACTION_BAR_BUTTON, // index in the buttons of the bar
+    SC_PHONE3D_ACTION_BAR_COLOR, // index in sc_annotation_colors
 };
 
 struct sc_phone3d_action {
@@ -66,9 +76,26 @@ enum sc_phone3d_panel {
     SC_PHONE3D_PANEL_SETTINGS,
     SC_PHONE3D_PANEL_TILT,
     SC_PHONE3D_PANEL_SHOWCASE,
+    SC_PHONE3D_PANEL_LIST, // the tools
 };
 
-#define SC_PHONE3D_DOCK_BUTTONS 14
+#define SC_PHONE3D_DOCK_BUTTONS 15
+
+#define SC_PHONE3D_BAR_BUTTONS 8
+
+// A small bar over the bottom of the phone, for the tools acting on its screen
+//
+// It moves to the top (and back) if its background is clicked, to give access
+// to what it hides.
+struct sc_phone3d_bar {
+    bool shown;
+    bool top;
+    char title[64];
+    const char *buttons[SC_PHONE3D_BAR_BUTTONS]; // static strings or NULL
+    int second_row; // first button of the second row, 0 if there is none
+    unsigned selected; // mask of the highlighted buttons
+    int color; // index in sc_annotation_colors, -1 to not show them
+};
 
 struct sc_phone3d_ui {
     const struct sc_phone3d_settings *settings;
@@ -109,6 +136,23 @@ struct sc_phone3d_ui {
 
     // what the showcase looks like, owned by the caller
     SDL_Texture *showcase_preview;
+
+    // the content of SC_PHONE3D_PANEL_LIST
+    struct sc_phone3d_list list;
+    SDL_Texture *list_image;
+    unsigned list_image_version;
+    struct sc_phone3d_text_cache *texts;
+
+    struct sc_phone3d_bar bar;
+
+    // drawn over the screen, NULL if they are hidden
+    const struct sc_game_keys *keys;
+    enum sc_orientation orientation; // of the content
+
+    // shown in the dock
+    int battery_level; // in percents, negative if unknown
+    bool battery_charging;
+    const char *connection; // static string
 
     // set by sc_phone3d_ui_prepare()
     struct sc_size viewport;
@@ -174,6 +218,21 @@ sc_phone3d_ui_release(struct sc_phone3d_ui *ui, float x, float y);
 // Slide the cards by some steps
 void
 sc_phone3d_ui_scroll(struct sc_phone3d_ui *ui, float steps);
+
+// Show a bar without any button, to be filled by the caller
+struct sc_phone3d_bar *
+sc_phone3d_ui_open_bar(struct sc_phone3d_ui *ui, const char *title);
+
+void
+sc_phone3d_ui_close_bar(struct sc_phone3d_ui *ui);
+
+// Show the list, scrolled to its top
+void
+sc_phone3d_ui_open_list(struct sc_phone3d_ui *ui);
+
+// Show the choices of the showcase, including its background
+void
+sc_phone3d_ui_open_showcase(struct sc_phone3d_ui *ui);
 
 void
 sc_phone3d_ui_close_panel(struct sc_phone3d_ui *ui);

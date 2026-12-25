@@ -27,19 +27,20 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .protrusion = 4.55f,
         .s_pen = true,
         .back_slope = 0.61f,
-        .frame = {.specular = 0.45f, .metal = true},
-        .button = {.specular = 0.45f, .metal = true},
+        .frame = {.specular = 0.25f, .metal = true},
+        .button = {.specular = 0.25f, .metal = true},
         .ring = {.specular = 0.60f, .metal = true},
-        .antenna = {.specular = 0.40f, .metal = true},
+        .antenna = {.specular = 0.20f, .metal = true},
         .groove = {.specular = 0.10f, .shininess = 8},
         .pale = {.specular = 0.40f, .metal = true},
         .color_count = 6,
         .colors = {
             {
-                "cobalt-violet", "Cobalt Violet",
-                {0.545f, 0.541f, 0.635f},
-                {0.588f, 0.584f, 0.682f},
-                {
+                .id = "cobalt-violet",
+                .name = "Cobalt Violet",
+                .frame = {0.545f, 0.541f, 0.635f},
+                .ring = {0.588f, 0.584f, 0.682f},
+                .back = {
                     {173, 175, 200},
                     {151, 152, 177},
                     {109, 109, 134},
@@ -49,10 +50,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "black", "Black",
-                {0.349f, 0.357f, 0.365f},
-                {0.361f, 0.373f, 0.388f},
-                {
+                .id = "black",
+                .name = "Black",
+                .frame = {0.349f, 0.357f, 0.365f},
+                .ring = {0.361f, 0.373f, 0.388f},
+                .back = {
                     {109, 113, 118},
                     {94, 98, 103},
                     {66, 70, 76},
@@ -62,10 +64,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "white", "White",
-                {0.812f, 0.812f, 0.820f},
-                {0.910f, 0.910f, 0.922f},
-                {
+                .id = "white",
+                .name = "White",
+                .frame = {0.812f, 0.812f, 0.820f},
+                .ring = {0.910f, 0.910f, 0.922f},
+                .back = {
                     {255, 255, 255},
                     {255, 255, 255},
                     {255, 255, 255},
@@ -75,10 +78,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "sky-blue", "Sky Blue",
-                {0.812f, 0.855f, 0.894f},
-                {0.871f, 0.914f, 0.953f},
-                {
+                .id = "sky-blue",
+                .name = "Sky Blue",
+                .frame = {0.812f, 0.855f, 0.894f},
+                .ring = {0.871f, 0.914f, 0.953f},
+                .back = {
                     {239, 247, 253},
                     {229, 239, 248},
                     {215, 227, 239},
@@ -88,10 +92,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "silver-shadow", "Silver Shadow",
-                {0.769f, 0.776f, 0.780f},
-                {0.816f, 0.824f, 0.831f},
-                {
+                .id = "silver-shadow",
+                .name = "Silver Shadow",
+                .frame = {0.769f, 0.776f, 0.780f},
+                .ring = {0.816f, 0.824f, 0.831f},
+                .back = {
                     {244, 246, 247},
                     {223, 225, 226},
                     {185, 187, 188},
@@ -101,10 +106,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "pink-gold", "Pink Gold",
-                {0.933f, 0.886f, 0.859f},
-                {0.965f, 0.922f, 0.890f},
-                {
+                .id = "pink-gold",
+                .name = "Pink Gold",
+                .frame = {0.933f, 0.886f, 0.859f},
+                .ring = {0.965f, 0.922f, 0.890f},
+                .back = {
                     {255, 246, 237},
                     {253, 241, 232},
                     {244, 231, 220},
@@ -116,8 +122,8 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         },
         .key_count = 2,
         .keys = {
-            {1, 31.15f, 19.85f, 2.6f, 0.55f, SC_PHONE3D_VOLUME_UP, true},
-            {1, 61.f, 12.9f, 2.6f, 0.55f, SC_PHONE3D_POWER, false},
+            {1, 31.15f, 19.85f, 2.6f, 0.55f, SC_PHONE3D_VOLUME_UP, true, false},
+            {1, 61.f, 12.9f, 2.6f, 0.55f, SC_PHONE3D_POWER, false, false},
         },
     },
     {
@@ -146,10 +152,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .color_count = 4,
         .colors = {
             {
-                "moonstone", "Moonstone",
-                {0.784f, 0.812f, 0.875f},
-                {0.659f, 0.682f, 0.737f},
-                {
+                .id = "moonstone",
+                .name = "Moonstone",
+                .frame = {0.784f, 0.812f, 0.875f},
+                .ring = {0.659f, 0.682f, 0.737f},
+                .back = {
                     {153, 159, 174},
                     {143, 149, 164},
                     {129, 135, 152},
@@ -159,10 +166,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "obsidian", "Obsidian",
-                {0.596f, 0.616f, 0.616f},
-                {0.502f, 0.518f, 0.518f},
-                {
+                .id = "obsidian",
+                .name = "Obsidian",
+                .frame = {0.596f, 0.616f, 0.616f},
+                .ring = {0.502f, 0.518f, 0.518f},
+                .back = {
                     {98, 102, 102},
                     {85, 89, 89},
                     {69, 73, 73},
@@ -172,10 +180,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "porcelain", "Porcelain",
-                {0.890f, 0.851f, 0.796f},
-                {0.922f, 0.875f, 0.812f},
-                {
+                .id = "porcelain",
+                .name = "Porcelain",
+                .frame = {0.890f, 0.851f, 0.796f},
+                .ring = {0.922f, 0.875f, 0.812f},
+                .back = {
                     {254, 249, 240},
                     {249, 244, 236},
                     {242, 237, 231},
@@ -185,10 +194,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "jade", "Jade",
-                {0.898f, 0.859f, 0.776f},
-                {0.875f, 0.827f, 0.753f},
-                {
+                .id = "jade",
+                .name = "Jade",
+                .frame = {0.898f, 0.859f, 0.776f},
+                .ring = {0.875f, 0.827f, 0.753f},
+                .back = {
                     {230, 241, 217},
                     {223, 235, 209},
                     {215, 228, 199},
@@ -200,8 +210,8 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         },
         .key_count = 2,
         .keys = {
-            {1, 42.5f, 13.f, 2.4f, 0.45f, SC_PHONE3D_POWER, false},
-            {1, 61.5f, 21.5f, 2.4f, 0.45f, SC_PHONE3D_VOLUME_UP, true},
+            {1, 42.5f, 13.f, 2.4f, 0.45f, SC_PHONE3D_POWER, false, false},
+            {1, 61.5f, 21.5f, 2.4f, 0.45f, SC_PHONE3D_VOLUME_UP, true, false},
         },
     },
     {
@@ -223,17 +233,18 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .back_slope = 0.35f,
         .frame = {.specular = 1, .metal = true},
         .button = {.specular = 1, .metal = true},
-        .ring = {.specular = 1, .metal = true},
-        .antenna = {.specular = 0.40f, .metal = true},
+        .ring = {.specular = 0.75f, .metal = true},
+        .antenna = {.specular = 0.15f, .metal = true},
         .groove = {.specular = 0.10f, .shininess = 8},
         .pale = {.specular = 0.40f, .metal = true},
         .color_count = 3,
         .colors = {
             {
-                "cosmic-orange", "Cosmic Orange",
-                {0.886f, 0.447f, 0.227f},
-                {0.910f, 0.478f, 0.259f},
-                {
+                .id = "cosmic-orange",
+                .name = "Cosmic Orange",
+                .frame = {0.886f, 0.447f, 0.227f},
+                .ring = {0.941f, 0.600f, 0.361f},
+                .back = {
                     {250, 149, 86},
                     {250, 149, 86},
                     {250, 145, 80},
@@ -243,10 +254,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "deep-blue", "Deep Blue",
-                {0.220f, 0.243f, 0.314f},
-                {0.243f, 0.267f, 0.345f},
-                {
+                .id = "deep-blue",
+                .name = "Deep Blue",
+                .frame = {0.220f, 0.243f, 0.314f},
+                .ring = {0.333f, 0.357f, 0.451f},
+                .back = {
                     {63, 72, 88},
                     {63, 72, 88},
                     {65, 72, 90},
@@ -256,10 +268,11 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
             {
-                "silver", "Silver",
-                {0.835f, 0.835f, 0.831f},
-                {0.847f, 0.847f, 0.843f},
-                {
+                .id = "silver",
+                .name = "Silver",
+                .frame = {0.805f, 0.805f, 0.800f},
+                .ring = {0.824f, 0.824f, 0.820f},
+                .back = {
                     {240, 240, 239},
                     {240, 240, 239},
                     {242, 242, 241},
@@ -271,13 +284,308 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         },
         .key_count = 5,
         .keys = {
-            {1, 46.68f, 17.7f, 2.66f, 0.45f, SC_PHONE3D_POWER, false},
+            {1, 46.68f, 17.7f, 2.66f, 0.45f, SC_PHONE3D_POWER, false, false},
             // camera control
-            {1, 89.85f, 17.1f, 3.03f, 0, SC_PHONE3D_BODY, false},
+            {1, 89.85f, 17.1f, 3.03f, 0, SC_PHONE3D_BODY, false, false},
             // action button
-            {-1, 30.83f, 6.9f, 2.66f, 0.45f, SC_PHONE3D_BODY, false},
-            {-1, 42.83f, 11.2f, 2.66f, 0.45f, SC_PHONE3D_VOLUME_UP, false},
-            {-1, 57.03f, 11.2f, 2.66f, 0.45f, SC_PHONE3D_VOLUME_DOWN, false},
+            {-1, 30.83f, 6.9f, 2.66f, 0.45f, SC_PHONE3D_BODY, false, false},
+            {-1, 42.83f, 11.2f, 2.66f, 0.45f, SC_PHONE3D_VOLUME_UP, false, false},
+            {-1, 57.03f, 11.2f, 2.66f, 0.45f, SC_PHONE3D_VOLUME_DOWN, false, false},
+        },
+    },
+    {
+        .id = "nothing-phone-3",
+        .name = "Nothing Phone (3)",
+        .style = SC_PHONE3D_STYLE_NOTHING,
+        .half_width = 75.59f / 2,
+        .half_height = 160.6f / 2,
+        .depth = 8.99f,
+        .radius = 10.f,
+        .corner_power = 2.f,
+        .display_width = 69.5f, // 6.67" 1260x2800
+        .display_height = 154.4f,
+        .display_radius = 7.4f,
+        .cutout_top = 7.2f,
+        .cutout_half_width = 1.92f,
+        .cutout_half_height = 1.92f,
+        .protrusion = 2.9f,
+        .back_slope = 0.f,
+        .frame = {.specular = 0.30f, .metal = true},
+        .button = {.specular = 0.30f, .metal = true},
+        .ring = {.specular = 0.40f, .metal = true},
+        .antenna = {.specular = 0.15f, .metal = true},
+        .pale = {.specular = 0.40f, .metal = true},
+        .accent = {.specular = 0.30f, .metal = true},
+        .groove = {.specular = 0.10f, .shininess = 8},
+        .color_count = 2,
+        .colors = {
+            {
+                .id = "white",
+                .name = "White",
+                .frame = {0.860f, 0.860f, 0.860f},
+                .ring = {0.090f, 0.090f, 0.095f},
+                .back = {
+                    {235, 233, 234},
+                    {235, 233, 234},
+                    {235, 233, 234},
+                    {235, 233, 234},
+                    {235, 233, 234},
+                    {235, 233, 234},
+                },
+            },
+            {
+                .id = "black",
+                .name = "Black",
+                .frame = {0.270f, 0.267f, 0.290f},
+                .ring = {0.090f, 0.090f, 0.095f},
+                .back = {
+                    {44, 43, 48},
+                    {44, 43, 48},
+                    {44, 43, 48},
+                    {44, 43, 48},
+                    {44, 43, 48},
+                    {44, 43, 48},
+                },
+            },
+        },
+        .key_count = 5,
+        .keys = {
+            {1, 60.5f, 12.5f, 2.6f, 0.55f, SC_PHONE3D_POWER, false, false},
+            // Essential Key
+            {1, 84.f, 9.5f, 2.6f, 0.55f, SC_PHONE3D_BODY, false, false},
+            {-1, 52.7f, 12.3f, 2.6f, 0.55f, SC_PHONE3D_VOLUME_UP, false, false},
+            {-1, 68.8f, 12.2f, 2.6f, 0.55f, SC_PHONE3D_VOLUME_DOWN, false, false},
+        },
+    },
+    {
+        .id = "xiaomi-15-ultra",
+        .name = "Xiaomi 15 Ultra",
+        .style = SC_PHONE3D_STYLE_XIAOMI,
+        .half_width = 75.3f / 2,
+        .half_height = 161.3f / 2,
+        .depth = 9.35f,
+        .radius = 8.9f,
+        .corner_power = 2.15f,
+        .display_width = 70.1f, // 6.73" 1440x3200
+        .display_height = 155.9f,
+        .display_radius = 6.6f,
+        .cutout_top = 6.3f,
+        .cutout_half_width = 1.9f,
+        .cutout_half_height = 1.9f,
+        .protrusion = 6.1f,
+        .back_slope = 0.8f,
+        .frame = {.specular = 0.45f, .metal = true},
+        .button = {.specular = 0.45f, .metal = true},
+        .ring = {.specular = 0.60f, .metal = true},
+        .antenna = {.specular = 0.15f, .metal = true},
+        .pale = {.specular = 0.40f, .metal = true},
+        .accent = {.specular = 0.30f, .metal = true},
+        .groove = {.specular = 0.10f, .shininess = 8},
+        .color_count = 3,
+        .colors = {
+            {
+                .id = "silver-chrome",
+                .name = "Silver Chrome",
+                .frame = {0.700f, 0.710f, 0.740f},
+                .ring = {0.800f, 0.810f, 0.830f},
+                .back = {
+                    {95, 98, 104},
+                    {66, 69, 75},
+                    {46, 49, 55},
+                    {20, 23, 29},
+                    {11, 14, 20},
+                    {5, 8, 14},
+                },
+                .finish = SC_PHONE3D_FINISH_LEATHER,
+                .accent = {0.800f, 0.810f, 0.830f},
+                .depth = 9.48f,
+            },
+            {
+                .id = "white",
+                .name = "White",
+                .frame = {0.740f, 0.740f, 0.760f},
+                .ring = {0.800f, 0.800f, 0.810f},
+                .back = {
+                    {241, 241, 244},
+                    {231, 231, 234},
+                    {216, 216, 219},
+                    {196, 196, 199},
+                    {185, 185, 188},
+                    {177, 177, 180},
+                },
+                .finish = SC_PHONE3D_FINISH_SILK,
+                .accent = {0.720f, 0.720f, 0.730f},
+            },
+            {
+                .id = "black",
+                .name = "Black",
+                .frame = {0.250f, 0.250f, 0.270f},
+                .ring = {0.370f, 0.370f, 0.385f},
+                .back = {
+                    {60, 60, 63},
+                    {46, 46, 49},
+                    {30, 30, 33},
+                    {19, 19, 22},
+                    {9, 9, 12},
+                    {5, 5, 8},
+                },
+                .finish = SC_PHONE3D_FINISH_PLAIN,
+                .accent = {0.800f, 0.170f, 0.150f},
+            },
+        },
+        .key_count = 2,
+        .keys = {
+            {1, 36.6f, 20.4f, 2.5f, 0.45f, SC_PHONE3D_VOLUME_UP, true, false},
+            {1, 61.7f, 10.4f, 2.5f, 0.45f, SC_PHONE3D_POWER, false, false},
+        },
+    },
+    {
+        .id = "vivo-x300-ultra",
+        .name = "vivo X300 Ultra",
+        .style = SC_PHONE3D_STYLE_VIVO,
+        .half_width = 76.81f / 2,
+        .half_height = 162.98f / 2,
+        .depth = 8.49f,
+        .radius = 10.5f,
+        .corner_power = 2.6f,
+        .display_width = 71.7f, // 6.82" 1440x3168
+        .display_height = 157.7f,
+        .display_radius = 8.f,
+        .cutout_top = 6.2f,
+        .cutout_half_width = 1.9f,
+        .cutout_half_height = 1.9f,
+        .protrusion = 7.65f,
+        .back_slope = 1.87f,
+        .frame = {.specular = 0.40f, .metal = true},
+        .button = {.specular = 0.40f, .metal = true},
+        .ring = {.specular = 0.50f, .metal = true},
+        .antenna = {.specular = 0.15f, .metal = true},
+        .pale = {.specular = 0.40f, .metal = true},
+        .accent = {.specular = 0.30f, .metal = true},
+        .groove = {.specular = 0.10f, .shininess = 8},
+        .color_count = 3,
+        .colors = {
+            {
+                .id = "steppe-green",
+                .name = "Steppe Green",
+                .frame = {0.820f, 0.840f, 0.785f},
+                .ring = {0.855f, 0.870f, 0.820f},
+                .back = {
+                    {236, 243, 222},
+                    {226, 234, 211},
+                    {211, 219, 196},
+                    {192, 200, 177},
+                    {171, 180, 155},
+                    {157, 166, 142},
+                },
+                .finish = SC_PHONE3D_FINISH_BAND,
+            },
+            {
+                .id = "volcano-black",
+                .name = "Volcano Black",
+                .frame = {0.360f, 0.363f, 0.370f},
+                .ring = {0.520f, 0.525f, 0.535f},
+                .back = {
+                    {112, 112, 114},
+                    {94, 94, 96},
+                    {73, 73, 75},
+                    {58, 58, 60},
+                    {45, 45, 47},
+                    {38, 38, 40},
+                },
+                .finish = SC_PHONE3D_FINISH_PLAIN,
+                .depth = 8.19f,
+            },
+            {
+                .id = "alpine-white",
+                .name = "Alpine White",
+                .frame = {0.860f, 0.860f, 0.860f},
+                .ring = {0.880f, 0.880f, 0.880f},
+                .back = {
+                    {253, 253, 253},
+                    {252, 252, 252},
+                    {248, 248, 248},
+                    {217, 217, 217},
+                    {188, 188, 188},
+                    {176, 176, 176},
+                },
+                .finish = SC_PHONE3D_FINISH_RELIEF,
+            },
+        },
+        .key_count = 2,
+        .keys = {
+            {1, 30.8f, 19.9f, 2.4f, 0.45f, SC_PHONE3D_VOLUME_UP, true, false},
+            {1, 57.2f, 11.9f, 2.4f, 0.45f, SC_PHONE3D_POWER, false, false},
+        },
+    },
+    {
+        .id = "find-x9-ultra",
+        .name = "OPPO Find X9 Ultra",
+        .style = SC_PHONE3D_STYLE_OPPO,
+        .half_width = 76.97f / 2,
+        .half_height = 163.16f / 2,
+        .depth = 8.65f,
+        .radius = 9.2f,
+        .corner_power = 2.25f,
+        .display_width = 71.7f, // 6.82" 1440x3168
+        .display_height = 157.7f,
+        .display_radius = 7.f,
+        .cutout_top = 6.3f,
+        .cutout_half_width = 2.f,
+        .cutout_half_height = 2.f,
+        .protrusion = 6.f,
+        .back_slope = 0.8f,
+        .frame = {.specular = 0.40f, .metal = true},
+        .button = {.specular = 0.40f, .metal = true},
+        .ring = {.specular = 0.50f, .metal = true},
+        .antenna = {.specular = 0.15f, .metal = true},
+        .pale = {.specular = 0.40f, .metal = true},
+        .accent = {.specular = 0.30f, .metal = true},
+        .groove = {.specular = 0.10f, .shininess = 8},
+        .color_count = 2,
+        .colors = {
+            {
+                .id = "tundra-umber",
+                .name = "Tundra Umber",
+                .frame = {0.442f, 0.405f, 0.367f},
+                .ring = {0.627f, 0.566f, 0.480f},
+                .back = {
+                    {122, 111, 100},
+                    {100, 91, 82},
+                    {72, 65, 59},
+                    {53, 48, 43},
+                    {42, 38, 34},
+                    {36, 33, 29},
+                },
+                .finish = SC_PHONE3D_FINISH_LEATHER,
+                .accent = {0.920f, 0.500f, 0.280f},
+                .depth = 9.10f,
+            },
+            {
+                .id = "canyon-orange",
+                .name = "Canyon Orange",
+                .frame = {0.920f, 0.560f, 0.360f},
+                .ring = {0.980f, 0.640f, 0.440f},
+                .back = {
+                    {255, 215, 186},
+                    {255, 199, 163},
+                    {255, 172, 119},
+                    {249, 143, 90},
+                    {222, 101, 63},
+                    {213, 94, 58},
+                },
+                .finish = SC_PHONE3D_FINISH_BRUSHED,
+                .accent = {0.930f, 0.400f, 0.180f},
+            },
+        },
+        .key_count = 6,
+        .keys = {
+            {1, 30.8f, 20.f, 2.3f, 0.45f, SC_PHONE3D_VOLUME_UP, true, false},
+            {1, 57.1f, 10.1f, 2.3f, 0.45f, SC_PHONE3D_POWER, false, false},
+            // Quick Button
+            {1, 106.f, 19.f, 2.9f, 0, SC_PHONE3D_BODY, false, true},
+            // Snap Key
+            {-1, 36.5f, 8.f, 2.3f, 0.45f, SC_PHONE3D_BODY, false, false},
         },
     },
 };
@@ -319,10 +627,24 @@ sc_phone3d_model_paint(struct sc_phone3d_model *painted,
     tint(&painted->frame, c->frame, 1);
     tint(&painted->button, c->frame, 1);
     tint(&painted->ring, c->ring, 1);
-    bool iphone = model->style == SC_PHONE3D_STYLE_IPHONE;
-    tint(&painted->antenna, c->frame, iphone ? 1 : 0.84f);
+    if (model->style == SC_PHONE3D_STYLE_IPHONE) {
+        // a lighter plastic
+        painted->antenna.r = sc_phone3d_model_light(c->frame[0], 1, 0.06f);
+        painted->antenna.g = sc_phone3d_model_light(c->frame[1], 1, 0.06f);
+        painted->antenna.b = sc_phone3d_model_light(c->frame[2], 1, 0.06f);
+    } else if (model->style == SC_PHONE3D_STYLE_NOTHING) {
+        // white plastic on the white one, black plastic on the black one
+        tint(&painted->antenna, c->frame, c->frame[0] > 0.5f ? 1.08f : 0.55f);
+    } else {
+        tint(&painted->antenna, c->frame, 0.9f);
+    }
     tint(&painted->groove, c->frame, 0.46f);
     tint(&painted->pale, c->frame, 1.38f);
+    tint(&painted->accent, c->accent, 1);
+    painted->finish = c->finish;
+    if (c->depth) {
+        painted->depth = c->depth;
+    }
     memcpy(painted->back_colors, c->back, sizeof(painted->back_colors));
 }
 

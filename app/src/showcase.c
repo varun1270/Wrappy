@@ -42,6 +42,8 @@ sc_showcase_backgrounds[SC_SHOWCASE_BACKGROUND_COUNT] = {
     // a flat color, to be replaced in a video editor
     {"green", "Green screen", {0, 0.69f, 0.25f}, {0, 0.69f, 0.25f},
      {0, 0, 0, 0}},
+    {"image", "Choose image", {0.35f, 0.35f, 0.39f},
+     {0.18f, 0.18f, 0.22f}, {0, 0, 0, 0}},
 };
 
 struct sc_size
@@ -95,13 +97,19 @@ draw_disc(SDL_Renderer *renderer, float x, float y, float radius,
           const float color[3], const float *alphas) {
     SDL_Vertex vertices[(DISC_RINGS + 1) * DISC_SEGMENTS];
     int indices[DISC_RINGS * DISC_SEGMENTS * 6];
+    float xs[DISC_SEGMENTS];
+    float ys[DISC_SEGMENTS];
+    for (int i = 0; i < DISC_SEGMENTS; ++i) {
+        float a = 2 * PI * i / DISC_SEGMENTS;
+        xs[i] = cosf(a);
+        ys[i] = sinf(a);
+    }
     int n = 0;
     for (int ring = 0; ring <= DISC_RINGS; ++ring) {
+        float r = radius * ring / DISC_RINGS;
         for (int i = 0; i < DISC_SEGMENTS; ++i) {
-            float r = radius * ring / DISC_RINGS;
-            float a = 2 * PI * i / DISC_SEGMENTS;
             SDL_Vertex v = {
-                .position = {x + r * cosf(a), y + r * sinf(a)},
+                .position = {x + r * xs[i], y + r * ys[i]},
                 .color = {color[0], color[1], color[2], alphas[ring]},
             };
             int index = ring * DISC_SEGMENTS + i;
@@ -219,7 +227,7 @@ sc_showcase_render(struct sc_showcase *showcase, SDL_Renderer *renderer,
                    uint64_t elapsed, struct sc_phone3d *phone,
                    struct sc_size content_size, SDL_Texture *texture,
                    const struct sc_size *frame_size,
-                   enum sc_orientation orientation) {
+                   enum sc_orientation orientation, SDL_Texture *background) {
     SDL_Texture *previous = SDL_GetRenderTarget(renderer);
     if (!prepare_target(showcase, renderer, size)
             || !SDL_SetRenderTarget(renderer, showcase->target)) {
@@ -228,8 +236,20 @@ sc_showcase_render(struct sc_showcase *showcase, SDL_Renderer *renderer,
     }
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    draw_background(renderer, size,
-                    &sc_showcase_backgrounds[config->background]);
+    if (config->background == SC_SHOWCASE_BACKGROUND_IMAGE && background) {
+        // Fill the canvas while preserving the image's aspect ratio.
+        float scale = fmaxf((float) size.width / background->w,
+                            (float) size.height / background->h);
+        SDL_FRect dst = {(size.width - background->w * scale) / 2,
+                         (size.height - background->h * scale) / 2,
+                         background->w * scale, background->h * scale};
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        SDL_RenderTexture(renderer, background, NULL, &dst);
+    } else {
+        draw_background(renderer, size,
+                        &sc_showcase_backgrounds[config->background]);
+    }
 
     // the same phone, seen by another camera, without the interface
     struct sc_phone3d view = *phone;
@@ -247,7 +267,7 @@ sc_showcase_render(struct sc_showcase *showcase, SDL_Renderer *renderer,
     // the textures are created on first rendering
     showcase->canvas = view.canvas;
     phone->back_texture = view.back_texture;
-    phone->lens_texture = view.lens_texture;
+    phone->camera_plate_texture = view.camera_plate_texture;
     phone->flash_texture = view.flash_texture;
     phone->back_reflection = view.back_reflection;
     phone->screen_reflection = view.screen_reflection;

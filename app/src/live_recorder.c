@@ -10,6 +10,80 @@
 #define DOWNCAST_AUDIO(SINK) \
     container_of(SINK, struct sc_live_recorder, audio_packet_sink)
 
+// do not use more memory, whatever the bit rate
+#define REPLAY_MAX_SIZE (192 << 20)
+
+// must be called with the mutex locked
+static void
+sc_live_recorder_drop_replay(struct sc_live_recorder *lr, size_t count) {
+    while (count--) {
+        struct sc_replay_packet item = sc_vecdeque_pop(&lr->replay);
+        lr->replay_size -= item.packet->size;
+        av_packet_free(&item.packet);
+    }
+}
+
+static void
+sc_live_recorder_clear_replay(struct sc_live_recorder *lr) {
+    sc_live_recorder_drop_replay(lr, sc_vecdeque_size(&lr->replay));
+    assert(!lr->replay_size);
+}
+
+// the item at this position in the queue
+static const struct sc_replay_packet *
+sc_live_recorder_get_replay(const struct sc_live_recorder *lr, size_t index) {
+    size_t pos = (lr->replay.origin + index) % lr->replay.cap;
+    return &lr->replay.data[pos];
+}
+
+// Keep the packet, and forget those which are too old. Must be called with the
+// mutex locked.
+static void
+sc_live_recorder_keep(struct sc_live_recorder *lr, const AVPacket *packet,
+                      bool video) {
+    bool key = video && packet->flags & AV_PKT_FLAG_KEY;
+    if (sc_vecdeque_is_empty(&lr->replay) && !key) {
+        return; // not decodable
+    }
+
+    struct sc_replay_packet item = {
+        .packet = av_packet_clone(packet), // only a reference to the data
+        .video = video,
+    };
+    if (!item.packet || !sc_vecdeque_push(&lr->replay, item)) {
+        LOG_OOM();
+        av_packet_free(&item.packet);
+        return;
+    }
+    lr->replay_size += packet->size;
+
+    if (!key && lr->replay_size <= REPLAY_MAX_SIZE) {
+        return; // nothing to forget until the next key frame
+    }
+    // restart from the last key frame which is old enough
+    int64_t start = packet->pts - SC_TICK_TO_US(SC_REPLAY_DURATION);
+    bool too_big = lr->replay_size > REPLAY_MAX_SIZE;
+    size_t drop = 0;
+    size_t count = sc_vecdeque_size(&lr->replay);
+    for (size_t i = 1; i < count; ++i) {
+        item = *sc_live_recorder_get_replay(lr, i);
+        if (item.video && item.packet->flags & AV_PKT_FLAG_KEY) {
+            if (item.packet->pts <= start) {
+                drop = i;
+            } else {
+                if (too_big && !drop) {
+                    drop = i;
+                }
+                break;
+            }
+        }
+    }
+    if (too_big && !drop) {
+        drop = count;
+    }
+    sc_live_recorder_drop_replay(lr, drop);
+}
+
 static bool
 sc_live_recorder_stream_open(struct sc_live_recorder *lr,
                              struct sc_live_recorder_stream *stream,
@@ -99,6 +173,9 @@ sc_live_recorder_video_packet_sink_push(struct sc_packet_sink *sink,
     sc_live_recorder_stream_track_config(&lr->video, packet);
 
     bool config = packet->pts == AV_NOPTS_VALUE;
+    if (!config) {
+        sc_live_recorder_keep(lr, packet, true);
+    }
     if (lr->forwarding && !lr->rendered && !config) {
         struct sc_packet_sink *out = &lr->recorder.video_packet_sink;
         if (!lr->key_frame_received && packet->flags & AV_PKT_FLAG_KEY) {
@@ -131,6 +208,9 @@ sc_live_recorder_video_packet_sink_push_session(struct sc_packet_sink *sink,
         // many players do not support a file with several sizes
         lr->forwarding = false;
         sc_recorder_stop(&lr->recorder);
+    }
+    if (params->width != width || params->height != height) {
+        sc_live_recorder_clear_replay(lr);
     }
     // the next recording will start with this size
     params->width = width;
@@ -205,6 +285,7 @@ sc_live_recorder_audio_packet_sink_push(struct sc_packet_sink *sink,
     bool config = packet->pts == AV_NOPTS_VALUE;
     if (!config) {
         sc_live_recorder_track_audio_clock(lr, packet->pts);
+        sc_live_recorder_keep(lr, packet, false);
     }
     if (lr->forwarding && lr->with_audio && lr->key_frame_received && !config) {
         sc_live_recorder_forward_audio(lr, packet);
@@ -241,6 +322,8 @@ sc_live_recorder_init(struct sc_live_recorder *lr,
     lr->rendered = false;
     lr->audio_offset = 0;
     lr->audio_offset_at = 0;
+    sc_vecdeque_init(&lr->replay);
+    lr->replay_size = 0;
     lr->active = false;
 
     assert(cbs && cbs->on_ended);
@@ -271,20 +354,23 @@ sc_live_recorder_destroy(struct sc_live_recorder *lr) {
     sc_live_recorder_finish(lr);
     assert(!lr->video.params);
     assert(!lr->audio.params);
+    sc_live_recorder_clear_replay(lr);
+    sc_vecdeque_destroy(&lr->replay);
     sc_mutex_destroy(&lr->mutex);
 }
 
 // declare the streams, must be called with the mutex locked
 static bool
 sc_live_recorder_open_streams(struct sc_live_recorder *lr,
+                              struct sc_recorder *recorder, bool with_audio,
                               const AVCodecParameters *video_params) {
-    struct sc_packet_sink *video = &lr->recorder.video_packet_sink;
+    struct sc_packet_sink *video = &recorder->video_packet_sink;
     if (!video->ops->open(video, video_params, NULL)) {
         return false;
     }
 
-    if (lr->with_audio) {
-        struct sc_packet_sink *audio = &lr->recorder.audio_packet_sink;
+    if (with_audio) {
+        struct sc_packet_sink *audio = &recorder->audio_packet_sink;
         if (!audio->ops->open(audio, lr->audio.params, NULL)) {
             return false;
         }
@@ -330,7 +416,8 @@ sc_live_recorder_start_video(struct sc_live_recorder *lr, const char *filename,
     lr->key_frame_received = false;
     lr->rendered = params;
     lr->forwarding =
-        sc_live_recorder_open_streams(lr, params ? params : lr->video.params);
+        sc_live_recorder_open_streams(lr, &lr->recorder, lr->with_audio,
+                                      params ? params : lr->video.params);
     if (lr->forwarding && config) {
         sc_live_recorder_forward(lr, &lr->recorder.video_packet_sink, config);
     }
@@ -376,6 +463,71 @@ sc_live_recorder_push_rendered(struct sc_live_recorder *lr,
         }
     }
     sc_mutex_unlock(&lr->mutex);
+}
+
+static void
+sc_live_recorder_on_replay_ended(struct sc_recorder *recorder, bool success,
+                                 void *userdata) {
+    (void) recorder;
+    bool *result = userdata;
+    *result = success;
+}
+
+bool
+sc_live_recorder_save_replay(struct sc_live_recorder *lr, const char *filename,
+                             enum sc_record_format format, bool audio) {
+    static const struct sc_recorder_callbacks cbs = {
+        .on_ended = sc_live_recorder_on_replay_ended,
+    };
+    bool success = false; // written by the thread of the recorder
+
+    sc_mutex_lock(&lr->mutex);
+    size_t count = sc_vecdeque_size(&lr->replay);
+    if (!lr->video.params || !count) {
+        LOGW("Nothing to replay");
+        goto error_unlock;
+    }
+
+    // not all packets of a paused audio stream may have been received
+    audio = audio && lr->audio.params;
+    struct sc_recorder recorder;
+    if (!sc_recorder_init(&recorder, filename, format, true, audio,
+                          SC_ORIENTATION_0, &cbs, &success)) {
+        goto error_unlock;
+    }
+    if (!sc_recorder_start(&recorder)) {
+        sc_recorder_destroy(&recorder);
+        goto error_unlock;
+    }
+
+    struct sc_packet_sink *video_sink = &recorder.video_packet_sink;
+    struct sc_packet_sink *audio_sink = &recorder.audio_packet_sink;
+    bool ok = sc_live_recorder_open_streams(lr, &recorder, audio,
+                                            lr->video.params);
+    if (ok && lr->video.config) {
+        ok = video_sink->ops->push(video_sink, lr->video.config) == SC_SINK_OK;
+    }
+    int64_t start = sc_live_recorder_get_replay(lr, 0)->packet->pts;
+    for (size_t i = 0; ok && i < count; ++i) {
+        const struct sc_replay_packet *item =
+            sc_live_recorder_get_replay(lr, i);
+        if (item->video) {
+            ok = video_sink->ops->push(video_sink, item->packet) == SC_SINK_OK;
+        } else if (audio && item->packet->pts >= start) {
+            ok = audio_sink->ops->push(audio_sink, item->packet) == SC_SINK_OK;
+        }
+    }
+    sc_mutex_unlock(&lr->mutex);
+
+    // write the packets already received
+    sc_recorder_stop(&recorder);
+    sc_recorder_join(&recorder);
+    sc_recorder_destroy(&recorder);
+    return ok && success;
+
+error_unlock:
+    sc_mutex_unlock(&lr->mutex);
+    return false;
 }
 
 void

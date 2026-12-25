@@ -23,6 +23,20 @@ enum sc_phone3d_style {
     SC_PHONE3D_STYLE_GALAXY,
     SC_PHONE3D_STYLE_PIXEL,
     SC_PHONE3D_STYLE_IPHONE,
+    SC_PHONE3D_STYLE_NOTHING,
+    SC_PHONE3D_STYLE_XIAOMI,
+    SC_PHONE3D_STYLE_VIVO,
+    SC_PHONE3D_STYLE_OPPO,
+};
+
+// what the back is made of, for the phones whose colors do not have the same
+enum sc_phone3d_finish {
+    SC_PHONE3D_FINISH_PLAIN,
+    SC_PHONE3D_FINISH_BAND, // a glossy band at the bottom
+    SC_PHONE3D_FINISH_RELIEF, // the same, below a landscape in relief
+    SC_PHONE3D_FINISH_SILK, // thin curved folds
+    SC_PHONE3D_FINISH_BRUSHED, // thin arcs
+    SC_PHONE3D_FINISH_LEATHER,
 };
 
 struct sc_phone3d_material {
@@ -43,6 +57,7 @@ struct sc_phone3d_key {
     // SC_PHONE3D_BODY if clicking it does nothing
     enum sc_phone3d_part part;
     bool rocker; // volume up on its upper half, volume down on the other one
+    bool accent; // it has the accent color
 };
 
 // a color the maker sells the phone in (approximated from its pictures)
@@ -52,6 +67,9 @@ struct sc_phone3d_color {
     float frame[3];
     float ring[3]; // around the cameras
     float back[6][3]; // from the top to the bottom, SC_PHONE3D_BACK_STOPS
+    enum sc_phone3d_finish finish;
+    float accent[3]; // the details which stand out, only on some phones
+    float depth; // 0 if it is the one of the model
 };
 
 #define SC_PHONE3D_MAX_KEYS 5
@@ -90,6 +108,8 @@ struct sc_phone3d_model {
     struct sc_phone3d_material antenna;
     struct sc_phone3d_material groove;
     struct sc_phone3d_material pale;
+    struct sc_phone3d_material accent;
+    enum sc_phone3d_finish finish; // set by sc_phone3d_model_paint()
 
     // The back, from the top to the bottom. Its gradient is diagonal: the color
     // is the same after moving by 1 to the right and by back_slope to the top.
@@ -103,7 +123,7 @@ struct sc_phone3d_model {
     struct sc_phone3d_key keys[SC_PHONE3D_MAX_KEYS];
 };
 
-#define SC_PHONE3D_MODEL_COUNT 3
+#define SC_PHONE3D_MODEL_COUNT 7
 
 // the models, the first one being the default
 extern const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT];

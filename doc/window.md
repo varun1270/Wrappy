@@ -100,7 +100,9 @@ cropped, equally on both sides.
 
 The dock beside the phone chooses the phone or the skin, flips the phone to see
 its back, takes screenshots, records the device, sends Back, Home and Recent apps
-to it, opens the settings, enters or leaves fullscreen, and closes the window. In
+to it, opens the [tools](#tools) and the settings, enters or leaves fullscreen,
+and closes the window. Above it are the battery level and the connection (USB or
+Wi-Fi) of the device. In
 fullscreen, it is shown even if "Show buttons" is off.
 Drag the background of the dock to move the window.
 
@@ -114,11 +116,15 @@ The same choices are in the menu in the system tray (the menu bar on macOS),
 which also has Power, Volume, Fullscreen, "Show buttons", and the captures and
 settings below.
 
-| Phone            | `--phone-model` | Colors |
-|------------------|-----------------|--------|
-| Galaxy S26 Ultra | `s26-ultra`     | Cobalt Violet, Black, White, Sky Blue, Silver Shadow, Pink Gold |
-| Pixel 10 Pro     | `pixel-10-pro`  | Moonstone, Obsidian, Porcelain, Jade |
-| iPhone 17 Pro    | `iphone-17-pro` | Cosmic Orange, Deep Blue, Silver |
+| Phone              | `--phone-model`   | Colors |
+|--------------------|-------------------|--------|
+| Galaxy S26 Ultra   | `s26-ultra`       | Cobalt Violet, Black, White, Sky Blue, Silver Shadow, Pink Gold |
+| Pixel 10 Pro       | `pixel-10-pro`    | Moonstone, Obsidian, Porcelain, Jade |
+| iPhone 17 Pro      | `iphone-17-pro`   | Cosmic Orange, Deep Blue, Silver |
+| Nothing Phone (3)  | `nothing-phone-3` | White, Black |
+| Xiaomi 15 Ultra    | `xiaomi-15-ultra` | Silver Chrome, White, Black |
+| vivo X300 Ultra    | `vivo-x300-ultra` | Steppe Green, Volcano Black, Alpine White |
+| OPPO Find X9 Ultra | `find-x9-ultra`   | Tundra Umber, Canyon Orange |
 
 Only the colors the makers sell are offered (on screen, they are approximations).
 Each phone remembers its own. A skin covers the back, so the color then shows
@@ -152,10 +158,53 @@ background, to present an app. Its sheet shows a preview, and the choices:
  - the motion of the phone: still, swaying or spinning (it is added to the angle
    you give to the phone, which can still be rotated while recording);
  - whether the clicks on the screen are highlighted;
- - the background (the green one is to be replaced in a video editor).
+ - the background (the green one is to be replaced in a video editor, and "+"
+   chooses an image of yours).
 
-The video (H.264, 30 fps) is saved with the other captures. The record button
-stops it. It requires FFmpeg to be built with an H.264 encoder.
+The video (H.264, up to 60 fps) is saved with the other captures. If the computer
+is not fast enough, there are fewer images per second, and a message says that
+frames were skipped. The record button stops it. It requires FFmpeg to be built with an H.264 encoder.
+
+### Tools
+
+The tools button opens a grid of icons. Move the pointer over one to read what it
+does; those which are enabled are highlighted:
+
+| Tool           | What it does                                                    |
+|----------------|-----------------------------------------------------------------|
+| Files          | Browse the storage of the device, save files and folders to the captures folder, and send files to the folder shown |
+| Apps           | Search the apps and open one on the phone                       |
+| App window     | The same, but each app opens in its own window (a [virtual display](virtual-display.md)) |
+| Draw           | Pen, arrow, box and spotlight, in five colors                   |
+| Copy text      | Drag over a text of the screen to copy it (macOS only)          |
+| Replay         | Save what just happened, at least the last 30 seconds if they were mirrored |
+| Bug report     | A folder with a screenshot, the replay, the logs, the last crashes, and the details of the device and of the app |
+| Macros         | Record what you do, then play it once or in a loop              |
+| Game keys      | Touch the screen with the keyboard: choose where each key taps, and place a WASD stick. The keys are remembered for each app |
+| Alerts         | Show the new notifications of the device in the window, and on macOS as notifications of the computer when you use another app |
+| Notifications  | List the notifications of the device                            |
+| Test switches  | Dark mode, font and display size, network speed, animations, touches, layout bounds and language of the app. "Restore all" undoes the changes |
+| Phones         | Open another connected phone in its own window, and repeat what you do here on the phones opened from here |
+| Pair by QR     | Connect a phone over Wi-Fi with a QR code                       |
+| Background     | Choose the background of the showcase, possibly your own image  |
+
+A bar at the bottom of the phone shows the tool in use. Click its background to
+move it to the top, if it hides something.
+
+Good to know:
+
+ - The drawings appear in screenshots, showcase videos and bug reports, but not in
+   the videos of the record button, which contain what the device sends.
+ - A macro contains what you type, possibly passwords, in a text file. "Folder"
+   shows the files.
+ - The recognition of texts does not support Hindi.
+ - The notifications can only be read: the device does not allow replying from a
+   computer.
+ - Changing the network speed may not work on every device.
+ - The bug report may contain private data: read it before sharing it.
+ - To pair a phone, it must be on the same network, and run Android 11 or higher.
+
+The macros and the game keys are stored with the settings.
 
 ### Settings
 

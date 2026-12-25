@@ -155,6 +155,9 @@ static void test_models(void) {
             sc_phone3d_model_paint(&painted, m, c);
             assert(painted.frame.r == m->colors[c].frame[0]);
             assert(painted.frame.specular == m->frame.specular);
+            // some colors are thicker than the others
+            float depth = m->colors[c].depth ? m->colors[c].depth : m->depth;
+            assert(painted.depth == depth);
         }
         assert(sc_phone3d_color_find(m, "unknown") == -1);
     }

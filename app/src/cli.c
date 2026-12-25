@@ -116,6 +116,7 @@ enum {
     OPT_VD_NAME,
     OPT_VD_DESKTOP_MODE,
     OPT_PHONE_3D,
+    OPT_FOLLOW_INPUT,
     OPT_PHONE_SKIN,
     OPT_PHONE_MODEL,
 };
@@ -784,11 +785,22 @@ static const struct sc_option options[] = {
                 "to resize it by scrolling.",
     },
     {
+        .longopt_id = OPT_FOLLOW_INPUT,
+        .longopt = "follow-input",
+        .text = "Repeat on the device the input events read from the standard "
+                "input, one per line, as written in the macros.\n"
+                "This is how a 3D phone gives its input to those opened from "
+                "it.\n"
+                "Requires --phone-3d.",
+    },
+    {
         .longopt_id = OPT_PHONE_MODEL,
         .longopt = "phone-model",
         .argdesc = "name",
-        .text = "Select the 3D phone: \"s26-ultra\", \"pixel-10-pro\" or "
-                "\"iphone-17-pro\".\n"
+        .text = "Select the 3D phone: \"s26-ultra\", \"pixel-10-pro\", "
+                "\"iphone-17-pro\", \"nothing-phone-3\", "
+                "\"xiaomi-15-ultra\", \"vivo-x300-ultra\" or "
+                "\"find-x9-ultra\".\n"
                 "Requires --phone-3d.\n"
                 "Default is the one used last time (\"s26-ultra\" initially).",
     },
@@ -2764,6 +2776,9 @@ parse_args_with_getopt(struct wrappy_cli_args *args, int argc, char *argv[],
             case OPT_PHONE_3D:
                 opts->phone_3d = true;
                 break;
+            case OPT_FOLLOW_INPUT:
+                opts->follow_input = true;
+                break;
             case OPT_PHONE_SKIN:
                 opts->phone_skin = optarg;
                 break;
@@ -3303,6 +3318,11 @@ validate_args(struct wrappy_cli_args *args) {
                  "--no-vd-system-decorations");
             return false;
         }
+    }
+
+    if (opts->follow_input && !opts->phone_3d) {
+        LOGE("--follow-input requires --phone-3d");
+        return false;
     }
 
     if (opts->phone_skin && !opts->phone_3d) {
