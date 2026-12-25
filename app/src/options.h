@@ -338,6 +338,7 @@ struct wrappy_options {
     const char *phone_model;
     const char *phone_skin;
     bool follow_input;
+    uint16_t link_port; // of Wrappy Link on this computer, 0 to use adb
     bool mipmaps;
     bool stay_awake;
     bool force_adb_forward;

@@ -114,6 +114,7 @@ _wrappy() {
         --window-borderless
         --phone-3d
         --follow-input
+        --link=
         --phone-model=
         --phone-skin=
         --window-title=

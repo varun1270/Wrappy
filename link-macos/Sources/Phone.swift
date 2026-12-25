@@ -1,0 +1,517 @@
+import AppKit
+import Foundation
+import Network
+import os
+
+struct PhoneNotification: Identifiable {
+    struct Action: Identifiable {
+        let id: Int
+        let title: String
+        let reply: Bool
+    }
+    let id: String
+    let package, app, title, text: String
+    let time: Date
+    let call: Bool
+    let actions: [Action]
+
+    init?(_ json: JSON) {
+        guard let key = json["key"] as? String else { return nil }
+        id = key
+        package = json["package"] as? String ?? ""
+        app = json["app"] as? String ?? ""
+        title = json["title"] as? String ?? ""
+        text = json["text"] as? String ?? ""
+        time = Date(timeIntervalSince1970: (json["time"] as? Double ?? 0) / 1000)
+        call = json["call"] as? Bool ?? false
+        actions = (json["actions"] as? [JSON] ?? []).compactMap {
+            guard let index = $0["index"] as? Int, let title = $0["title"] as? String, !title.isEmpty
+            else { return nil }
+            return Action(id: index, title: title, reply: $0["reply"] as? Bool ?? false)
+        }
+    }
+}
+
+struct TransferState: Identifiable {
+    let id = UUID()
+    let name: String
+    let sending: Bool
+    var progress = 0.0
+    var error: String?
+    var file: URL?
+    var place: String? // the folder where it is now
+    var done = false
+}
+
+/// A paired phone. Everything is on the main queue.
+final class Phone: ObservableObject, Identifiable {
+    struct Saved: Codable {
+        let fingerprint: String
+        var name: String
+        var address: String?
+        var displayText: String?
+    }
+
+    @Published private(set) var saved: Saved
+    @Published private(set) var connected = false
+    @Published private(set) var status: JSON = [:]
+    @Published private(set) var notifications: [PhoneNotification] = []
+    @Published private(set) var transfers: [TransferState] = []
+    @Published private(set) var mirroring = false
+    @Published private(set) var waitingForConsent = false
+    @Published private(set) var extending = false // it is a display of this Mac
+    @Published var torch = false
+
+    var id: String { saved.fingerprint }
+    var battery: Int? { (status["battery"] as? Int).flatMap { $0 >= 0 ? $0 : nil } }
+    var charging: Bool { status["charging"] as? Bool ?? false }
+    var ringing: Bool { status["ringing"] as? Bool ?? false }
+    var media: JSON { status["media"] as? JSON ?? [:] }
+    func can(_ what: String) -> Bool { (status["can"] as? JSON)?[what] as? Bool ?? false }
+
+    // events for the application
+    var onChange: () -> Void = {}
+    var onNotification: (PhoneNotification, Bool) -> Void = { _, _ in }
+    var onNotificationRemoved: (String) -> Void = { _ in }
+    var onClipboard: (String) -> Void = { _ in }
+    var onLink: (URL) -> Void = { _ in }
+    var onRing: () -> Void = {}
+    var onControl: (JSON) -> Void = { _ in }
+    var onMessage: (String) -> Void = { _ in }
+    var onReceived: (URL) -> Void = { _ in }
+
+    private let identity: MacIdentity
+    private var main: Connection?
+    private var connecting = false
+    private var endpoint: NWEndpoint?
+    private var lastMessage = Date()
+    private var requests: [Int: (JSON) -> Void] = [:]
+    private var lastRequest = 0
+    private var mirror: Mirror?
+    private var display: Display?
+    private var monitor: Monitor?
+    private var displayRequest: UUID? // until the phone is ready
+    private var openingDisplay = false
+    private var displayShown = false
+    private var displayPaused = false
+    private var displayLost: Date?
+    private var consentRequest: UUID?
+    private var queued: [() -> Void] = [] // transfers
+
+    var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Wrappy")
+
+    init(_ saved: Saved, identity: MacIdentity) {
+        self.saved = saved
+        self.identity = identity
+    }
+
+    // MARK: Connection
+
+    /// Try these addresses, until one of them is this phone.
+    func connect(_ endpoints: [NWEndpoint]) {
+        guard !connected, !connecting else { return }
+        var candidates = endpoints
+        if let address = saved.address, let known = parseAddress(address) { candidates.insert(known, at: 0) }
+        connecting = true
+        func next() {
+            guard !candidates.isEmpty else {
+                connecting = false
+                return
+            }
+            let candidate = candidates.removeFirst()
+            let connection = Connection(to: candidate, identity: identity, expecting: id, queue: .main)
+            connection.start { error in
+                if error != nil { return next() }
+                self.opened(connection, candidate)
+            }
+        }
+        next()
+    }
+
+    private func opened(_ connection: Connection, _ endpoint: NWEndpoint) {
+        connecting = false
+        main = connection
+        self.endpoint = endpoint
+        // the address to use when the phone is not advertised on this network
+        if let address = connection.address { saved.address = address }
+        lastMessage = Date()
+        connection.send(["open": "main"])
+        connection.send(["type": "ping"])
+        receive(connection)
+    }
+
+    private func receive(_ connection: Connection) {
+        connection.readLine { message in
+            guard connection === self.main else { return }
+            guard let message else { return self.disconnect() }
+            self.lastMessage = Date()
+            if !self.connected {
+                self.connected = true // only now: it could have been refused after the handshake
+                self.onChange()
+                // the phone may still wait for a display which was stopped meanwhile
+                if !self.extending {
+                    self.send(["type": "display-stop"])
+                } else if !self.displayPaused {
+                    self.resumeDisplay()
+                }
+            }
+            self.handle(message)
+            self.receive(connection)
+        }
+    }
+
+    func disconnect() {
+        main?.close()
+        main = nil
+        mirror?.stop()
+        requests.values.forEach { $0(["error": "The phone is not connected"]) }
+        requests = [:]
+        waitingForConsent = false
+        consentRequest = nil
+        notifications = []
+        if connected {
+            connected = false
+            onChange()
+        }
+    }
+
+    /// To be called regularly.
+    func keepAlive() {
+        guard main != nil else { return }
+        if Date().timeIntervalSince(lastMessage) > 40 {
+            disconnect()
+        } else {
+            send(["type": "ping"])
+        }
+    }
+
+    func send(_ message: JSON) {
+        main?.send(message)
+    }
+
+    func request(_ what: String, _ values: JSON = [:], _ handler: @escaping (JSON) -> Void) {
+        guard connected else { return handler(["error": "The phone is not connected"]) }
+        lastRequest += 1
+        requests[lastRequest] = handler
+        var message = values
+        message["type"] = "request"
+        message["what"] = what
+        message["id"] = lastRequest
+        send(message)
+    }
+
+    private func handle(_ message: JSON) {
+        switch message["type"] as? String {
+        case "hello":
+            if let name = message["name"] as? String { saved.name = String(name.prefix(60)) }
+            onChange()
+        case "status":
+            status = message
+        case "notification":
+            guard let notification = PhoneNotification(message) else { return }
+            let known = notifications.first { $0.id == notification.id }
+            notifications.removeAll { $0.id == notification.id }
+            notifications.insert(notification, at: 0)
+            let changed = known.map { $0.text != notification.text || $0.title != notification.title } ?? true
+            if changed { onNotification(notification, message["old"] as? Bool ?? false) }
+        case "notification-removed":
+            guard let key = message["key"] as? String else { return }
+            notifications.removeAll { $0.id == key }
+            onNotificationRemoved(key)
+        case "clipboard":
+            if let text = message["text"] as? String { onClipboard(text) }
+        case "url":
+            if let text = message["url"] as? String, let url = URL(string: text),
+               ["http", "https"].contains(url.scheme?.lowercased()) { onLink(url) }
+        case "offer":
+            if let id = message["id"] as? Int {
+                receive(["id": id], name: message["name"] as? String ?? "File")
+            }
+        case "answer":
+            if let id = message["id"] as? Int { requests.removeValue(forKey: id)?(message) }
+        case "mirror-ready":
+            waitingForConsent = false
+            consentRequest = nil
+            openWindow()
+        case "display-ready":
+            guard extending else { return send(["type": "display-stop"]) }
+            displayRequest = nil
+            if display == nil { displayLost = nil }
+            openDisplay()
+        case "display-end":
+            endDisplay(nil)
+        case "message":
+            waitingForConsent = false
+            consentRequest = nil
+            if let text = message["text"] as? String { onMessage(text) }
+        case "ring":
+            onRing()
+        case "mac-volume", "mac-mute", "mac-display-off":
+            onControl(message)
+        default:
+            break // of a newer version
+        }
+    }
+
+    // MARK: Features
+
+    func list(_ what: String, _ values: JSON = [:], _ handler: @escaping (Result<[JSON], Error>) -> Void) {
+        request(what, values) { answer in
+            if let error = answer["error"] as? String { return handler(.failure(LinkError(error))) }
+            handler(.success(answer["list"] as? [JSON] ?? []))
+        }
+    }
+
+    func image(_ what: String, _ values: JSON, _ handler: @escaping (NSImage?) -> Void) {
+        request(what, values) { answer in
+            handler((answer["data"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap { NSImage(data: $0) })
+        }
+    }
+
+    func act(_ key: String, _ index: Int, reply: String? = nil) {
+        var message: JSON = ["type": "notification-act", "key": key, "index": index]
+        if let reply { message["reply"] = reply }
+        send(message)
+    }
+
+    func dismiss(_ key: String) {
+        send(["type": "notification-dismiss", "key": key])
+        notifications.removeAll { $0.id == key }
+    }
+
+    // MARK: Screen
+
+    func showScreen() {
+        guard connected, mirror == nil else { return }
+        let request = UUID()
+        consentRequest = request
+        waitingForConsent = true
+        send(["type": "mirror"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
+            guard let self, self.consentRequest == request, self.waitingForConsent else { return }
+            self.consentRequest = nil
+            self.waitingForConsent = false
+            self.onMessage("Screen sharing did not start. Open Wrappy Link on your phone and tap Screen, then approve Android’s prompt.")
+        }
+    }
+
+    func hideScreen() {
+        consentRequest = nil
+        waitingForConsent = false
+        mirror?.stop()
+        send(["type": "mirror-stop"])
+    }
+
+    private func openWindow() {
+        guard mirror == nil, let endpoint else { return }
+        guard let program = Bundle.main.url(forAuxiliaryExecutable: "wrappy"),
+              let resources = Bundle.main.resourceURL else { return onMessage("Wrappy is missing in this app") }
+        do {
+            let id = id, identity = identity
+            let mirror = try Mirror { Connection(to: endpoint, identity: identity, expecting: id, queue: $0) }
+            mirror.onDroppedFile = { [weak self] in self?.send(file: $0) }
+            mirror.onEnd = { [weak self] error in
+                self?.mirror = nil
+                self?.mirroring = false
+                self?.send(["type": "mirror-stop"])
+                if let error { self?.onMessage(error) }
+            }
+            self.mirror = mirror
+            mirroring = true
+            mirror.start(executable: program, resources: resources, title: "\(saved.name) · Wrappy Link")
+        } catch {
+            onMessage(error.localizedDescription)
+        }
+    }
+
+    // MARK: Display
+
+    /// Use the phone as a monitor of this Mac, until one of them stops it.
+    func extend() {
+        guard connected, !extending else { return }
+        guard Display.available else { return onMessage("This version of macOS can not add a display") }
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            return onMessage("Allow Wrappy Link in System Settings, Privacy & Security, Screen & System Audio Recording, then try again.")
+        }
+        let request = UUID()
+        displayRequest = request
+        displayShown = false
+        displayPaused = false
+        displayLost = nil
+        extending = true
+        monitor = Monitor(name: saved.name, serial: UInt32(id.prefix(8), radix: 16) ?? 1, text: displayText)
+        send(["type": "display"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
+            guard let self, self.displayRequest == request else { return }
+            self.stopExtending()
+            self.onMessage("The display did not start. Tap the notification of Wrappy Link on your phone, then try again.")
+        }
+    }
+
+    func stopExtending() {
+        guard extending else { return }
+        endDisplay(nil)
+        send(["type": "display-stop"])
+    }
+
+    var displayText: DisplayText {
+        get { saved.displayText.flatMap(DisplayText.init) ?? .balanced }
+        set {
+            saved.displayText = newValue.rawValue
+            onChange()
+            monitor?.text = newValue
+            display?.update()
+        }
+    }
+
+    /// The screens of the Mac are off: the phone can sleep too. The windows stay on its monitor.
+    func pauseDisplay() {
+        guard extending else { return }
+        displayPaused = true
+        displayLost = nil
+        display?.stop()
+    }
+
+    func resumeDisplay() {
+        guard extending, displayRequest == nil else { return }
+        displayPaused = false
+        displayLost = nil
+        openDisplay()
+    }
+
+    private func endDisplay(_ message: String?) {
+        displayRequest = nil
+        displayLost = nil
+        extending = false
+        display?.stop()
+        display = nil
+        monitor = nil // removes it
+        if let message { onMessage(message) }
+    }
+
+    private func openDisplay() {
+        guard extending, !displayPaused, display == nil, !openingDisplay, let endpoint else { return }
+        openingDisplay = true
+        var port: UInt16 = 47150
+        if let address = saved.address, case .hostPort(_, let known)? = parseAddress(address) { port = known.rawValue }
+        Cable.find(port: port, identity: identity, expecting: id) { [weak self] cable in
+            self?.openingDisplay = false
+            guard let self, self.extending, !self.displayPaused, self.display == nil else {
+                cable?.close()
+                return
+            }
+            self.openDisplay(cable?.endpoint ?? endpoint, cable)
+        }
+    }
+
+    private func openDisplay(_ endpoint: NWEndpoint, _ cable: Cable?) {
+        let id = id, identity = identity
+        weak var current: Display?
+        let display = Display(open: { Connection(to: endpoint, identity: identity, expecting: id, queue: $0) },
+                              show: { [weak self] width, height, density in
+            // it may have been stopped meanwhile
+            guard let self, let current, self.display === current else { return nil }
+            return self.monitor?.show(width, height, density: density)
+        })
+        current = display
+        display.onStart = { [weak self, weak display] _ in
+            guard let self, let display, self.display === display else { return }
+            self.displayShown = true
+            self.displayLost = nil
+        }
+        display.onEnd = { [weak self, weak display] reason in
+            if let delay = display?.delay, !delay.frames.isEmpty {
+                // NSLog() would hide the values
+                Logger(subsystem: "com.wrappy.link", category: "display").notice("""
+                    \(delay.frames.count) frames, \(Int(delay.percentile(0.5))) ms (median), \
+                    \(Int(delay.percentile(0.95))) ms (95 %), \(delay.skipped) skipped, \(cable == nil ? "Wi-Fi" : "USB", privacy: .public)
+                    """)
+            }
+            cable?.close()
+            guard let self, let display, self.display === display else { return }
+            self.display = nil
+            switch reason {
+            case .stopped: self.openDisplay() // paused, and already resumed
+            case .gone: self.endDisplay(nil)
+            case .lost(let error): self.retryDisplay(error)
+            case .failed(let error): self.endDisplay(error)
+            }
+        }
+        self.display = display
+        display.start()
+    }
+
+    // The windows stay on the monitor for some seconds. Later, it comes back with the phone: when it
+    // connects again, or when it says that its display is ready.
+    private func retryDisplay(_ error: String?) {
+        guard extending, !displayPaused else { return }
+        let patience = 10.0
+        if displayLost == nil {
+            let lost = Date()
+            displayLost = lost
+            DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
+                guard let self, self.displayLost == lost else { return }
+                if !self.displayShown { return self.endDisplay(error ?? "The phone can not be used as a display") }
+                self.monitor?.remove()
+            }
+        }
+        if let displayLost, Date().timeIntervalSince(displayLost) < patience {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.openDisplay() }
+        }
+    }
+
+    // MARK: Files
+
+    // one after the other, so that a big selection does not open many connections
+    func enqueue(_ transfer: TransferState, _ run: @escaping (UUID) -> Void) {
+        transfers.insert(transfer, at: 0)
+        if transfers.count > 30 { transfers.removeAll { $0.done && $0.id != transfer.id } }
+        queued.append { run(transfer.id) }
+        if queued.count == 1 { queued[0]() }
+    }
+
+    /// Another connection, for one file.
+    func open(_ handler: @escaping (Result<Connection, Error>) -> Void) {
+        guard let endpoint, connected else { return handler(.failure(LinkError("The phone is not connected"))) }
+        let connection = Connection(to: endpoint, identity: identity, expecting: id, queue: .main)
+        connection.start { error in handler(error.map { .failure($0) } ?? .success(connection)) }
+    }
+
+    func update(_ id: UUID, _ change: (inout TransferState) -> Void) {
+        if let index = transfers.firstIndex(where: { $0.id == id }) { change(&transfers[index]) }
+    }
+
+    func finish(_ id: UUID, error: String? = nil, file: URL? = nil, place: String? = nil) {
+        update(id) {
+            $0.done = true
+            $0.error = error
+            $0.file = file
+            $0.place = place
+        }
+        queued.removeFirst()
+        queued.first?()
+    }
+
+    /// Receive a file: {"photo": id} or {"id": of an offer}.
+    func receive(_ request: JSON, name: String) {
+        receive(PhoneItem(name: name, request: request))
+    }
+}
+
+/// "host", "host:port" or "[IPv6]:port".
+func parseAddress(_ text: String) -> NWEndpoint? {
+    let text = text.trimmingCharacters(in: .whitespaces)
+    var host = text, port = "47150"
+    if text.hasPrefix("["), let end = text.firstIndex(of: "]") {
+        host = String(text[text.index(after: text.startIndex)..<end])
+        let rest = text[text.index(after: end)...]
+        if rest.hasPrefix(":") { port = String(rest.dropFirst()) }
+    } else if text.filter({ $0 == ":" }).count == 1 {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        host = String(parts[0])
+        port = String(parts[1])
+    }
+    guard !host.isEmpty, !host.contains(" "), let number = UInt16(port), number != 0 else { return nil }
+    return .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: number)!)
+}

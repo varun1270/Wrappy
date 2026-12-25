@@ -1,6 +1,7 @@
 #include "file_pusher.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,7 @@
 #include "controller.h"
 #include "events.h"
 #include "util/file.h"
+#include "server.h"
 #include "util/log.h"
 #include "util/str.h"
 #include "util/tick.h"
@@ -97,6 +99,18 @@ bool
 sc_file_pusher_request_to(struct sc_file_pusher *fp,
                           enum sc_file_pusher_action action, char *file,
                           char *target) {
+    if (!strcmp(fp->serial, SC_LINK_SERIAL)) {
+        // Wrappy Link reads this output, and sends the file by itself
+        if (action == SC_FILE_PUSHER_ACTION_PULL_FILE) {
+            return false;
+        }
+        printf("link-file:%s\n", file);
+        fflush(stdout);
+        free(file);
+        free(target);
+        return true;
+    }
+
     // start file_pusher if it's used for the first time
     if (!fp->initialized) {
         if (!sc_file_pusher_start(fp)) {

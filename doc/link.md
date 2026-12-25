@@ -1,0 +1,119 @@
+# Wrappy Link
+
+Connect an Android phone to a Mac without adb, a cable or wireless debugging. It has two parts:
+
+ - [`link-android/`](../link-android): the app for the phone (Android 10 or later);
+ - [`link-macos/`](../link-macos): the app for the Mac (macOS 15 or later), which contains Wrappy.
+
+## Build and install
+
+```bash
+link-android/build.sh      # test and build the APK
+ninja -C build             # Wrappy itself
+link-macos/build.sh        # build/Wrappy Link.app
+```
+
+Copy the APK to the phone and open it, or use `adb install` once. The app itself never uses adb.
+
+Then open both apps on the same Wi-Fi, and scan the QR code of the Mac with the phone.
+
+Everything else is off until it is allowed in the phone app. If the APK was opened from a browser
+or a file manager, Android 13 and later first refuse _Control the screen_ and _Notifications_
+("Restricted setting"): open the details of the app, then its menu, _Allow restricted settings_.
+
+## Features
+
+| | Needs, on the phone |
+|---|---|
+| Show the screen in the 3D phone | the agreement asked by Android each time |
+| Sound of the phone | _Sound_ |
+| Use the phone as a display of the Mac (needs _Screen Recording_ on the Mac) | opens at once with _Control the screen_, otherwise by a notification |
+| Touch, scroll, type, paste, navigation and volume keys, drop files | _Control the screen_ |
+| Notifications: read, reply, press their buttons (such as to answer a call), dismiss | _Notifications and music_ |
+| Control the music | _Notifications and music_ |
+| Browse and save the photos | _Photos_ |
+| Browse and save the files, move them to another folder | _All files_ |
+| Send files to the phone, in `Download/Wrappy Link` | |
+| Send folders, or into a chosen folder | _All files_ |
+| Send files, texts and links to the Mac: _Share_, _Send to Mac_, in `Downloads/Wrappy` | |
+| Shared clipboard | |
+| Open an app, a link or a number on the phone | opens at once with _Control the screen_, otherwise by a notification |
+| Battery, storage, flashlight, find my phone, find my Mac | |
+| From the phone: battery and volume of the Mac, mute it, turn off its display | |
+
+Files can be dragged in all directions: from the _Files_ and _Photos_ pages to the Finder or another app
+(it is always a copy, received where it is dropped), from the Finder to a folder of the _Files_ page or to the
+open one, and from a folder of the phone to another one or to the path at the top (it is moved). Elsewhere in
+the window, they go to `Download/Wrappy Link`. A folder opens when the pointer stays over it. Several files are
+selected by a click with Cmd or Shift. Nothing is ever replaced: the new one is named `name (2)`. The hidden
+files of the phone are neither shown nor copied to the Mac, and the links of the Mac are not sent.
+
+The display is sent through the USB cable if it is connected and the USB debugging is already allowed
+(adb must be installed on the Mac): it is much steadier than the Wi-Fi. The connection is the same,
+encrypted and only with the paired phone. On a Xiaomi phone, allow _Open new windows while running in
+the background_ in its _Other permissions_, otherwise a notification must be tapped each time. macOS has
+no documented way to add a monitor, so a new version of macOS could prevent it.
+
+It behaves like a monitor: it rotates with the phone, macOS remembers its position, and the size of its text
+is chosen in the settings or in the menu bar. If the connection is lost or the phone is locked, the windows
+stay on it for 10 seconds, then it is removed until the phone is back. When the screens of the Mac are off,
+the phone can sleep too. _Back_ or _Home_ on the phone stops it.
+
+Android sets some limits to the apps, which only adb can exceed:
+
+ - what is copied on the phone is only sent by the button _Clipboard_ (also in the quick settings) or
+   by _Share_, since an app in the background can not read the clipboard;
+ - the screens protected by their app (banks, private browsing) are black;
+ - the phone screen can not be turned off while it is mirrored;
+ - some apps do not let their sound be captured, and the calls are never captured;
+ - a mouse drag is repeated by short gestures, so it is less precise than with adb.
+
+## Security
+
+ - Every connection uses TLS 1.3, with a certificate on both sides. The key of the phone is created
+   in the Android Keystore and can not leave it. The key of the Mac is in
+   `~/Library/Application Support/Wrappy Link`, readable by the user only.
+ - There is no server on the Internet, no account and no certification authority: each device only
+   accepts the exact certificate of the other one. An unknown computer is refused by the
+   handshake, before anything it sends is read.
+ - The QR code contains the fingerprint of the Mac and a secret of 128 bits, used once and valid for
+   3 minutes. The phone asks for a confirmation, then proves that it has seen the secret, by an HMAC
+   which includes both certificates: nobody can stand between them.
+ - The phone is advertised on the network with a random name.
+ - _Forget_ closes the connections of the Mac at once.
+ - The files received get a safe name in the chosen folder. The Mac can only reach the shared storage of the
+   phone, and a file only appears once it is complete. The Mac never opens by itself a link or a
+   file it received. The phone only opens the links of the web, phone, messages, mail and maps.
+ - What is marked as private by the password managers is not sent by the shared clipboard.
+ - Wrappy connects to Wrappy Link on a port of this Mac only, with a secret given in its environment
+   (option `--link`).
+
+A paired and unlocked Mac can do what was allowed on the phone, so only pair your own. The phone can only
+make the Mac ring, change its volume and turn off its display.
+
+## Protocol
+
+The phone listens on the port 47150 (or another one if it is in use) and advertises
+`_wrappylink._tcp`. The first line of each connection is a JSON object, such as `{"open": "main"}`:
+
+ - `pair`: see [`Pairing.swift`](../link-macos/Sources/Pairing.swift);
+ - `main`: messages in both directions, one JSON object per line;
+ - `display`: the video of a virtual monitor of the Mac, see [`Display.swift`](../link-macos/Sources/Display.swift);
+ - `video`, `audio`, `control`: the streams of [Wrappy](develop.md);
+ - `get`: one file, `{"path": ...}`, `{"photo": id}` or `{"id": of an offer}`;
+ - `put`: one file, with its `name` and `size`. With a `folder` (from the root of the shared storage), the phone
+   first answers `{"ready": true}` or an `error`, then gives the `path` of the file at the end.
+
+In `main`, `display` asks the phone to open its display, which answers `display-ready` each time it is visible.
+`display-end` (from the phone) and `display-stop` (from the Mac) close it.
+
+The requests `move` (`path`, to `folder`) and `folder` (create `name` in `path`) give the new `path`.
+The phone says `"folders": true` in its status if it knows them and the `folder` of `put`: otherwise the Mac only
+sends files to `Download/Wrappy Link`.
+
+## Tests
+
+`link-android/build.sh` runs the tests of the phone app. `link-macos/test.sh` checks the Mac side
+with a simulated phone ([`fake_phone.py`](../link-macos/Tests/fake_phone.py)), including the refusal
+of a wrong secret, of an unknown Mac and of an impostor.
+[`real_phone.swift`](../link-macos/Tests/real_phone.swift) does the same with a real phone.

@@ -13,6 +13,8 @@
 #include "util/thread.h"
 #include "util/tick.h"
 
+// the serial of a device connected by Wrappy Link rather than by adb
+#define SC_LINK_SERIAL "link"
 #define SC_DEVICE_NAME_FIELD_LENGTH 64
 struct sc_server_info {
     char device_name[SC_DEVICE_NAME_FIELD_LENGTH];
@@ -40,6 +42,7 @@ struct sc_server_params {
     struct sc_port_range port_range;
     uint32_t tunnel_host;
     uint16_t tunnel_port;
+    uint16_t link_port; // 0 to use adb
     uint16_t max_size;
     uint8_t min_size_alignment;
     uint32_t video_bit_rate;

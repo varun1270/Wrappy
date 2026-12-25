@@ -80,7 +80,7 @@ wrappy --phone-3d
 | Portrait or landscape         | Landscape / Portrait button of the dock, if the app on the device supports it |
 | Face the screen again         | Double-click the phone, off the screen     |
 | Power and volume              | Click its side buttons                     |
-| Move the window               | <kbd>MOD</kbd> + drag                      |
+| Move the window               | Hold and drag the Move button of the dock, or <kbd>MOD</kbd> + drag |
 | Resize the window             | <kbd>MOD</kbd> + scroll                    |
 
 <kbd>MOD</kbd> is the [shortcut modifier](shortcuts.md). Clicking the screen
@@ -104,7 +104,8 @@ to it, opens the [tools](#tools) and the settings, enters or leaves fullscreen,
 and closes the window. Above it are the battery level and the connection (USB or
 Wi-Fi) of the device. In
 fullscreen, it is shown even if "Show buttons" is off.
-Drag the background of the dock to move the window.
+Hold the Move button and drag to move the window (the background of the dock works
+too).
 
 Choosing a phone or a skin turns the phone around and opens a sheet of cards.
 Hover a card to try it on the phone, and click to keep it. The phone sheet also
@@ -216,6 +217,7 @@ The settings button opens a sheet of switches:
 | Copy screenshots     | Also copy them to the clipboard                     |
 | Record sound         | Record the sound of the device with the video       |
 | Always on top        | Keep the window above the others                    |
+| Front camera hole    | Draw the front camera of the chosen phone over the screen, at its real size and place |
 | Device screen off    | Turn the device screen off while mirroring (not remembered) |
 
 "Open folder" and "Change folder" are about where the captures are saved.

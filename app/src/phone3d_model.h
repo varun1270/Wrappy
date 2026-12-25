@@ -76,6 +76,23 @@ struct sc_phone3d_color {
 #define SC_PHONE3D_BACK_STOPS 6
 #define SC_PHONE3D_MAX_COLORS 6
 
+// a reflection in the lens of the front camera, from the center of this lens
+struct sc_phone3d_glint {
+    float x;
+    float y;
+    float radius;
+    float color[3];
+};
+
+// what is visible inside the cutout of the front camera
+struct sc_phone3d_front_lens {
+    float rim_radius; // of the thin ring around the glass
+    float rim; // its brightness
+    float radius; // of the glass
+    float color[3];
+    struct sc_phone3d_glint glints[2];
+};
+
 struct sc_phone3d_model {
     const char *id; // as given to --phone-model
     const char *name;
@@ -96,6 +113,7 @@ struct sc_phone3d_model {
     float cutout_top;
     float cutout_half_width;
     float cutout_half_height;
+    struct sc_phone3d_front_lens front_lens;
     float protrusion; // the highest point of the cameras
     bool s_pen;
 

@@ -10,6 +10,7 @@
 #include "compat.h"
 #include "events.h"
 #include "qr_code.h"
+#include "server.h"
 #include "text_recognition.h"
 #include "util/file.h"
 #include "util/log.h"
@@ -206,11 +207,21 @@ request_destroy(void *data) {
 static void
 request_done(void *data, void *userdata);
 
+// connected by Wrappy Link rather than by adb
+static bool
+is_link(const struct sc_phone3d_tools *tools) {
+    return !strcmp(tools->tasks.serial, SC_LINK_SERIAL);
+}
+
 // Take ownership of the command. Return the identifier of the request, 0 on
 // error.
 static unsigned
 push_request(struct sc_phone3d_tools *tools, enum request_type type,
              char *command) {
+    if (is_link(tools)) {
+        free(command);
+        return 0; // there is no shell
+    }
     static unsigned last_id;
     struct request *request = malloc(sizeof(*request));
     if (!request) {
@@ -2042,6 +2053,11 @@ show_main(struct sc_phone3d_tools *tools) {
     for (unsigned i = 0; i < ARRAY_LEN(MAIN_ITEMS); ++i) {
         int id = MAIN_ITEMS[i].id;
         const char *detail = MAIN_ITEMS[i].detail;
+        if (is_link(tools) && id != MAIN_DRAW && id != MAIN_TEXT
+                && id != MAIN_REPLAY && id != MAIN_MACROS && id != MAIN_KEYS
+                && id != MAIN_BACKGROUND) {
+            continue; // done by Wrappy Link, or only possible with adb
+        }
         if (id == MAIN_ALERTS) {
             detail = tools->alerts ? "On: also when you use other apps"
                                    : "New notifications on this computer";
@@ -2128,6 +2144,12 @@ sc_phone3d_tools_open(struct sc_phone3d_tools *tools,
         case SC_PHONE3D_PAGE_KEYS: {
             sc_phone3d_list_reset(list, "Game keys", "Game keys");
             list->has_back = true;
+            if (is_link(tools)) {
+                // the application is unknown, share the keys between them
+                char package[] = SC_LINK_SERIAL;
+                load_game_keys(tools, package);
+                break;
+            }
             char *command = strdup(GET_PACKAGE "echo \"$p\"");
             if (command) {
                 push_page_request(tools, REQUEST_KEYS, command);
@@ -2505,6 +2527,10 @@ sc_phone3d_tools_run_action(struct sc_phone3d_tools *tools,
 
 void
 sc_phone3d_tools_poll(struct sc_phone3d_tools *tools) {
+    if (is_link(tools)) {
+        tools->ui->connection = tools->connection;
+        return;
+    }
     char *command = strdup("dumpsys battery");
     if (command) {
         push_request(tools, REQUEST_BATTERY, command);
@@ -2536,7 +2562,8 @@ sc_phone3d_tools_init(struct sc_phone3d_tools *tools, struct sc_phone3d_ui *ui,
     tools->window = window;
     tools->frame_size = frame_size;
     tools->battery.level = -1;
-    tools->connection = strchr(serial, ':') || strstr(serial, "._adb-tls")
+    tools->connection = is_link(tools) ? "Link"
+                      : strchr(serial, ':') || strstr(serial, "._adb-tls")
                       ? "Wi-Fi"
                       : strncmp(serial, "emulator-", 9) ? "USB" : "Emulator";
     sc_annotations_init(&tools->annotations);

@@ -79,7 +79,7 @@ enum sc_phone3d_panel {
     SC_PHONE3D_PANEL_LIST, // the tools
 };
 
-#define SC_PHONE3D_DOCK_BUTTONS 15
+#define SC_PHONE3D_DOCK_BUTTONS 16
 
 #define SC_PHONE3D_BAR_BUTTONS 8
 
@@ -206,10 +206,15 @@ sc_phone3d_ui_captures(const struct sc_phone3d_ui *ui, float x, float y);
 bool
 sc_phone3d_ui_hover(struct sc_phone3d_ui *ui, float x, float y);
 
-// A left click on the interface; return true if the point is over the
-// background of the dock, which may be dragged to move the window
+// A left click on the interface; return true if the point is over the move
+// button or the background of the dock, which may be dragged to move the window
 bool
 sc_phone3d_ui_press(struct sc_phone3d_ui *ui, float x, float y);
+
+// The window is not dragged anymore; if it has not moved, explain how to use the
+// move button if it was the one pressed
+void
+sc_phone3d_ui_end_move(struct sc_phone3d_ui *ui, bool moved);
 
 // Release of the left button, returning what has been clicked
 struct sc_phone3d_action

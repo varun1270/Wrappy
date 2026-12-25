@@ -8,6 +8,10 @@
 // of accessories. The body and display sizes of the other phones are the
 // published ones, their details and all the colors are measured on the pictures
 // of their makers.
+//
+// So are the size and the position of the cutouts of the front cameras. The one
+// of the Pixel is from the emulator skin of the Pixel 9 Pro, which has the same
+// body and display.
 const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
     {
         .id = "s26-ultra",
@@ -21,9 +25,19 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .display_width = 73.4f, // 6.9" 1440x3120
         .display_height = 159.0f,
         .display_radius = 5.6f,
-        .cutout_top = 6.4f,
-        .cutout_half_width = 2.f,
-        .cutout_half_height = 2.f,
+        .cutout_top = 6.26f,
+        .cutout_half_width = 1.97f,
+        .cutout_half_height = 1.97f,
+        .front_lens = {
+            .rim_radius = 1.28f,
+            .rim = 0.06f,
+            .radius = 0.75f,
+            .color = {0.03f, 0.03f, 0.06f},
+            .glints = {
+                {-0.27f, -0.26f, 0.32f, {0.45f, 0.58f, 0.78f}},
+                {0.30f, 0.33f, 0.28f, {0.28f, 0.26f, 0.62f}},
+            },
+        },
         .protrusion = 4.55f,
         .s_pen = true,
         .back_slope = 0.61f,
@@ -138,9 +152,19 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .display_width = 65.7f, // 6.3" 1280x2856
         .display_height = 146.6f,
         .display_radius = 9.25f,
-        .cutout_top = 8.4f,
-        .cutout_half_width = 2.25f,
-        .cutout_half_height = 2.25f,
+        .cutout_top = 8.31f,
+        .cutout_half_width = 2.36f,
+        .cutout_half_height = 2.36f,
+        .front_lens = {
+            .rim_radius = 1.20f,
+            .rim = 0.07f,
+            .radius = 0.85f,
+            .color = {0.05f, 0.06f, 0.14f},
+            .glints = {
+                {-0.32f, -0.30f, 0.34f, {0.42f, 0.52f, 0.74f}},
+                {0.34f, 0.34f, 0.28f, {0.20f, 0.26f, 0.50f}},
+            },
+        },
         .protrusion = 3.4f,
         .back_slope = 0.115f,
         .frame = {.specular = 0.50f, .metal = true},
@@ -229,6 +253,16 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .cutout_top = 7.99f, // the Dynamic Island
         .cutout_half_width = 20.76f / 2,
         .cutout_half_height = 6.07f / 2,
+        .front_lens = {
+            .rim_radius = 1.30f,
+            .rim = 0.05f,
+            .radius = 1.12f,
+            .color = {0.05f, 0.06f, 0.14f},
+            .glints = {
+                {-0.38f, -0.36f, 0.36f, {0.30f, 0.36f, 0.62f}},
+                {0.42f, 0.40f, 0.30f, {0.18f, 0.20f, 0.42f}},
+            },
+        },
         .protrusion = 4.43f,
         .back_slope = 0.35f,
         .frame = {.specular = 1, .metal = true},
@@ -305,9 +339,19 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .display_width = 69.5f, // 6.67" 1260x2800
         .display_height = 154.4f,
         .display_radius = 7.4f,
-        .cutout_top = 7.2f,
-        .cutout_half_width = 1.92f,
-        .cutout_half_height = 1.92f,
+        .cutout_top = 7.27f,
+        .cutout_half_width = 1.93f,
+        .cutout_half_height = 1.93f,
+        .front_lens = {
+            .rim_radius = 0.97f,
+            .rim = 0.09f,
+            .radius = 0.54f,
+            .color = {0.24f, 0.25f, 0.50f},
+            .glints = {
+                {0, -0.40f, 0.25f, {0.92f, 0.90f, 0.95f}},
+                {0.28f, 0.33f, 0.20f, {0.95f, 0.90f, 0.88f}},
+            },
+        },
         .protrusion = 2.9f,
         .back_slope = 0.f,
         .frame = {.specular = 0.30f, .metal = true},
@@ -348,7 +392,7 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 },
             },
         },
-        .key_count = 5,
+        .key_count = 4,
         .keys = {
             {1, 60.5f, 12.5f, 2.6f, 0.55f, SC_PHONE3D_POWER, false, false},
             // Essential Key
@@ -369,9 +413,19 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .display_width = 70.1f, // 6.73" 1440x3200
         .display_height = 155.9f,
         .display_radius = 6.6f,
-        .cutout_top = 6.3f,
-        .cutout_half_width = 1.9f,
-        .cutout_half_height = 1.9f,
+        .cutout_top = 7.10f,
+        .cutout_half_width = 1.79f,
+        .cutout_half_height = 1.79f,
+        .front_lens = {
+            .rim_radius = 0.85f,
+            .rim = 0.20f,
+            .radius = 0.77f,
+            .color = {0.10f, 0.10f, 0.11f},
+            .glints = {
+                {0.41f, -0.31f, 0.30f, {0.80f, 0.68f, 0.88f}},
+                {-0.37f, 0.41f, 0.30f, {0.85f, 0.80f, 0.85f}},
+            },
+        },
         .protrusion = 6.1f,
         .back_slope = 0.8f,
         .frame = {.specular = 0.45f, .metal = true},
@@ -451,9 +505,19 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .display_width = 71.7f, // 6.82" 1440x3168
         .display_height = 157.7f,
         .display_radius = 8.f,
-        .cutout_top = 6.2f,
-        .cutout_half_width = 1.9f,
-        .cutout_half_height = 1.9f,
+        .cutout_top = 6.57f,
+        .cutout_half_width = 2.20f,
+        .cutout_half_height = 2.20f,
+        .front_lens = {
+            .rim_radius = 0.97f,
+            .rim = 0.08f,
+            .radius = 0.85f,
+            .color = {0.06f, 0.07f, 0.08f},
+            .glints = {
+                {-0.35f, -0.11f, 0.36f, {0.50f, 0.85f, 0.88f}},
+                {0.41f, 0.28f, 0.38f, {0.12f, 0.32f, 0.48f}},
+            },
+        },
         .protrusion = 7.65f,
         .back_slope = 1.87f,
         .frame = {.specular = 0.40f, .metal = true},
@@ -530,9 +594,19 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
         .display_width = 71.7f, // 6.82" 1440x3168
         .display_height = 157.7f,
         .display_radius = 7.f,
-        .cutout_top = 6.3f,
-        .cutout_half_width = 2.f,
-        .cutout_half_height = 2.f,
+        .cutout_top = 6.55f,
+        .cutout_half_width = 1.97f,
+        .cutout_half_height = 1.97f,
+        .front_lens = {
+            .rim_radius = 1.34f,
+            .rim = 0.06f,
+            .radius = 0.78f,
+            .color = {0.05f, 0.12f, 0.32f},
+            .glints = {
+                {-0.40f, -0.31f, 0.30f, {0.50f, 0.75f, 0.95f}},
+                {0.34f, 0.39f, 0.28f, {0.25f, 0.55f, 0.70f}},
+            },
+        },
         .protrusion = 6.f,
         .back_slope = 0.8f,
         .frame = {.specular = 0.40f, .metal = true},
@@ -578,7 +652,7 @@ const struct sc_phone3d_model sc_phone3d_models[SC_PHONE3D_MODEL_COUNT] = {
                 .accent = {0.930f, 0.400f, 0.180f},
             },
         },
-        .key_count = 6,
+        .key_count = 4,
         .keys = {
             {1, 30.8f, 20.f, 2.3f, 0.45f, SC_PHONE3D_VOLUME_UP, true, false},
             {1, 57.1f, 10.1f, 2.3f, 0.45f, SC_PHONE3D_POWER, false, false},

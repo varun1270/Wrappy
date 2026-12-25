@@ -14,6 +14,16 @@ static const struct sc_size LANDSCAPE = {2400, 1080};
 // the model the tests are run on
 static const struct sc_phone3d_model *model;
 
+// a content having the proportions of the display, so that it is not stretched
+static struct sc_size
+get_exact_size(void) {
+    struct sc_size size = {
+        .width = roundf(model->display_width * 16),
+        .height = roundf(model->display_height * 16),
+    };
+    return size;
+}
+
 static void
 init_phone(struct sc_phone3d *phone, struct sc_size content_size) {
     sc_phone3d_init(phone);
@@ -43,15 +53,35 @@ assert_round_trip(const struct sc_phone3d *phone) {
 }
 
 static void test_front_view_is_exact(void) {
+    struct sc_size size = get_exact_size();
     struct sc_phone3d phone;
-    init_phone(&phone, PORTRAIT);
+    init_phone(&phone, size);
 
-    struct sc_size viewport = sc_phone3d_get_footprint(&phone, PORTRAIT);
+    struct sc_size viewport = sc_phone3d_get_footprint(&phone, size);
     float x;
     float y;
     sc_phone3d_project(&phone, 0, 0, &x, &y);
-    assert(fabsf(x - (viewport.width - PORTRAIT.width) / 2.f) < 1);
-    assert(fabsf(y - (viewport.height - PORTRAIT.height) / 2.f) < 1);
+    assert(fabsf(x - (viewport.width - size.width) / 2.f) < 1);
+    assert(fabsf(y - (viewport.height - size.height) / 2.f) < 1);
+}
+
+static void test_content_fills_display(void) {
+    struct sc_phone3d phone;
+    init_phone(&phone, PORTRAIT);
+    assert(phone.content_width == model->display_width);
+    assert(phone.content_height == model->display_height);
+
+    init_phone(&phone, LANDSCAPE);
+    assert(phone.content_width == model->display_height);
+    assert(phone.content_height == model->display_width);
+
+    // very different proportions are kept
+    const struct sc_size wide = {1080, 1920};
+    init_phone(&phone, wide);
+    assert(phone.content_width == model->display_width);
+    assert(phone.content_height < model->display_height * 0.9f);
+    assert(fabsf(phone.content_width / phone.content_height - 0.5625f)
+            < 0.001f);
 }
 
 static void test_round_trip(void) {
@@ -122,24 +152,25 @@ static void test_hit(void) {
 
 // the room for the buttons must not stretch nor shift the screen
 static void test_side_width(void) {
+    struct sc_size size = get_exact_size();
     struct sc_phone3d phone;
-    init_phone(&phone, PORTRAIT);
-    struct sc_size alone = sc_phone3d_get_footprint(&phone, PORTRAIT);
+    init_phone(&phone, size);
+    struct sc_size alone = sc_phone3d_get_footprint(&phone, size);
 
     phone.side_width = 13;
-    struct sc_size viewport = sc_phone3d_get_footprint(&phone, PORTRAIT);
+    struct sc_size viewport = sc_phone3d_get_footprint(&phone, size);
     assert(viewport.width > alone.width);
     assert(viewport.height == alone.height);
 
-    sc_phone3d_layout(&phone, viewport, PORTRAIT);
+    sc_phone3d_layout(&phone, viewport, size);
     assert_round_trip(&phone);
 
     // the phone stays where it is in the window without the buttons
     float x;
     float y;
     sc_phone3d_project(&phone, 0, 0, &x, &y);
-    assert(fabsf(x - (alone.width - PORTRAIT.width) / 2.f) < 1.5f);
-    assert(fabsf(y - (alone.height - PORTRAIT.height) / 2.f) < 1.5f);
+    assert(fabsf(x - (alone.width - size.width) / 2.f) < 1.5f);
+    assert(fabsf(y - (alone.height - size.height) / 2.f) < 1.5f);
 }
 
 static void test_models(void) {
@@ -221,6 +252,7 @@ int main(int argc, char *argv[]) {
     for (int i = 0; i < SC_PHONE3D_MODEL_COUNT; ++i) {
         model = &sc_phone3d_models[i];
         test_front_view_is_exact();
+        test_content_fills_display();
         test_round_trip();
         test_back_view();
         test_hit();

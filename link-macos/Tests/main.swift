@@ -1,0 +1,310 @@
+// Run by test.sh: check the Mac side with a simulated phone (fake_phone.py).
+import AppKit
+import CryptoKit
+import Network
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok    \(what)" : "FAIL  \(what)")
+    if !ok { failures += 1 }
+}
+func wait(_ seconds: Double, until ready: () -> Bool = { false }) {
+    let end = Date().addingTimeInterval(seconds)
+    while !ready() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+}
+func endpoint(_ port: UInt16) -> NWEndpoint { .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!) }
+
+let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+let wrappy = URL(fileURLWithPath: CommandLine.arguments[2])
+let resources = URL(fileURLWithPath: CommandLine.arguments[3])
+let seconds = Double(CommandLine.arguments.count > 4 ? CommandLine.arguments[4] : "6")!
+
+// names and addresses
+check(safeName("../../etc/passwd") == "passwd", "the names do not escape")
+check(safeName("..") == "File" && safeName("") == "File" && safeName(".zshrc") == "zshrc", "no hidden file")
+check(safeName("a\u{202E}gpj.exe") == "a_gpj.exe", "no reversed extension")
+check(parseAddress("192.168.1.3") == endpoint(47150).with("192.168.1.3"), "address without port")
+check(parseAddress("192.168.1.3:99") != nil && parseAddress("[fe80::1]:99") != nil, "address with port")
+check(parseAddress("a b") == nil && parseAddress("host:99999") == nil && parseAddress("") == nil, "invalid address")
+check(pairingProof(secret: "secret", phone: "phone", mac: "mac").hasPrefix("829cdbb22ae61816"),
+      "same proof as on the phone")
+check(Cable.devices("""
+    List of devices attached
+    USB1       device usb:1-1 product:a model:b
+    192.168.1.5:5555 device product:a model:b transport_id:2
+    USB2       unauthorized usb:1-2 transport_id:3
+    """) == ["USB1"], "only the phones allowed by USB are used")
+func points(_ text: DisplayText, _ width: Int, _ height: Int) -> [Int] {
+    let size = text.points(width, height)
+    return [size.width, size.height]
+}
+check(points(.larger, 2400, 1080) == [1200, 540] && points(.balanced, 720, 1600) == [630, 1400]
+      && points(.smaller, 1600, 720) == [1600, 720] && points(.smaller, 1200, 600) == [1200, 600],
+      "the display keeps the shape of the phone")
+
+// the display, without adding a monitor
+func display(_ answer: JSON) -> (end: String, size: [Int]) {
+    let parameters = NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    let listener = try! NWListener(using: parameters)
+    var phone: Connection?, end = "", size: [Int] = []
+    listener.newConnectionHandler = { raw in
+        phone = Connection(raw, queue: .main)
+        phone!.start { _ in phone!.readLine { _ in phone!.send(answer) } }
+    }
+    listener.start(queue: .main)
+    wait(3) { (listener.port?.rawValue ?? 0) != 0 }
+    let display = Display(open: { Connection(NWConnection(to: endpoint(listener.port!.rawValue), using: .tcp), queue: $0) },
+                          show: { width, height, _ in
+        size = [width, height]
+        return nil
+    })
+    display.onEnd = { end = "\($0)" }
+    display.start()
+    wait(4) { !end.isEmpty }
+    listener.cancel()
+    phone?.close()
+    return (end, size)
+}
+check(display(["error": "closed", "gone": true]).end == "gone", "a display closed on the phone is not opened again")
+check(display(["error": "locked"]).end.hasPrefix("lost"), "a locked phone can be tried again")
+check(display(["width": 100_000, "height": 720]).end.hasPrefix("lost"), "an invalid size is refused")
+let shown = display(["width": 720, "height": 1600, "dpi": 260])
+check(shown.end.hasPrefix("failed") && shown.size == [720, 1600], "the monitor has the size of the phone")
+extension NWEndpoint {
+    func with(_ host: String) -> NWEndpoint {
+        guard case .hostPort(_, let port) = self else { return self }
+        return .hostPort(host: .init(host), port: port)
+    }
+}
+
+// identity
+let identity = try MacIdentity.load(folder: folder.appendingPathComponent("mac"))
+check(try MacIdentity.load(folder: folder.appendingPathComponent("mac")).fingerprint == identity.fingerprint,
+      "the key of the Mac is kept")
+let stranger = try MacIdentity.load(folder: folder.appendingPathComponent("stranger"))
+let file = folder.appendingPathComponent("mac/identity.p12")
+let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+check(mode == 0o600, "the key is private to the user")
+
+func shell(_ command: String) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", command]
+    try! process.run()
+    process.waitUntilExit()
+}
+let certificate = folder.appendingPathComponent("mac.pem").path
+shell("/usr/bin/openssl pkcs12 -in '\(file.path)' -passin pass:wrappy -nokeys 2>/dev/null | /usr/bin/openssl x509 -out '\(certificate)'")
+
+// the phones: 47251 has seen the code, 47252 has not
+var saved: Phone.Saved?
+let pairing = try Pairing(identity: identity, name: "Test") { saved = $0 }
+let secret = pairing.code.split(separator: ":")[3]
+let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
+var phones: [Process] = []
+for (port, known) in [(47251, String(secret)), (47252, String(repeating: "0", count: 32))] {
+    let log = folder.appendingPathComponent("\(port).log")
+    FileManager.default.createFile(atPath: log.path, contents: nil)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["python3", "\(tests)/fake_phone.py", folder.path, certificate, known, "\(port)"]
+    process.standardOutput = try FileHandle(forWritingTo: log)
+    process.standardError = process.standardOutput
+    try process.run()
+    phones.append(process)
+}
+func log(_ port: Int = 47251) -> String {
+    (try? String(contentsOf: folder.appendingPathComponent("\(port).log"), encoding: .utf8)) ?? ""
+}
+wait(10) { log().contains("ready") && log(47252).contains("ready") }
+
+// pairing
+pairing.attempt([endpoint(47252)])
+wait(3) { log(47252).contains("refused") }
+check(saved == nil && log(47252).contains("pair refused"), "a phone which has not seen the code is refused")
+pairing.attempt([endpoint(47251)])
+wait(5) { saved != nil }
+check(saved != nil && log().contains(saved?.fingerprint ?? "-"), "the phone which has seen the code is paired")
+guard let saved else { phones.forEach { $0.terminate() }; exit(1) }
+check(saved.address == "127.0.0.1:47251", "its address is kept")
+
+// the phone rejects another Mac, even if it knows the phone
+var refused = false
+let intruder = Connection(to: endpoint(47251), identity: stranger, expecting: saved.fingerprint, queue: .main)
+intruder.start { error in
+    guard error == nil else { return refused = true }
+    intruder.send(["open": "main"])
+    intruder.readLine { refused = $0 == nil }
+}
+wait(4) { refused }
+check(refused && log().contains("rejected"), "an unknown Mac is rejected")
+
+// another phone at the address of the paired one
+let moved = Phone(.init(fingerprint: saved.fingerprint, name: "Moved"), identity: identity)
+moved.connect([endpoint(47252)])
+wait(2)
+check(!moved.connected && !log(47252).contains("\"main\""), "an impostor receives nothing")
+
+// messages and files
+let phone = Phone(saved, identity: identity)
+phone.downloads = folder.appendingPathComponent("downloads")
+var received: URL?, link: URL?
+phone.onReceived = { received = $0 }
+phone.onLink = { link = $0 }
+var control: JSON = [:]
+phone.onControl = { control = $0 } // the volume of this Mac is not changed
+phone.connect([])
+wait(5) { received != nil }
+check(phone.connected && phone.battery == 72 && phone.charging, "connected, with its battery")
+check(phone.notifications.first?.actions.first?.reply == true, "its notifications can be answered")
+check(link == nil, "a link to a local file is ignored")
+check(received?.path == phone.downloads.appendingPathComponent("evil.txt").path
+      && (try? String(contentsOf: received!, encoding: .utf8)) == "abcdef", "a shared file is received in its folder")
+check(control["value"] as? Double == 0.25, "the phone can ask for a volume")
+wait(3) { log().contains("display-stop") }
+check(!phone.extending && log().contains("display-stop"), "the phone can not start a display by itself")
+let mac = MacStatus()
+let state = mac.message
+check(JSONSerialization.isValidJSONObject(state) && (0...1).contains(state["volume"] as? Double ?? 0)
+      && (0...100).contains(state["battery"] as? Int ?? 0), "the state of the Mac: \(state.filter { $0.key != "type" })")
+if let volume = state["volume"] as? Double {
+    // the volume it already has
+    check(mac.handle(["type": "mac-volume", "value": volume])
+          && abs((mac.message["volume"] as? Double ?? -1) - volume) < 0.02, "the volume is set")
+}
+check(!mac.handle(["type": "clipboard"]) && mac.handle(["type": "mac-volume", "value": "loud"]),
+      "other or invalid messages change nothing")
+phone.act("k", 0, reply: "Hello \"you\"\n")
+let big = folder.appendingPathComponent("big.bin")
+var bytes = Data(count: 30_000_000)
+bytes.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+try bytes.write(to: big)
+let start = Date()
+phone.send(file: big)
+wait(20) { phone.transfers.first?.done == true }
+check(phone.transfers.first?.error == nil && log().contains(hex(SHA256.hash(data: bytes))),
+      "30 MB are sent intact in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+phone.receive(["path": "x"], name: "x")
+wait(5) { phone.transfers.first?.done == true }
+check(phone.transfers.first?.error != nil
+      && (try? FileManager.default.contentsOfDirectory(atPath: phone.downloads.path)) == ["evil.txt"],
+      "an interrupted file is not kept")
+check(log().contains(#"Hello \"you\"\n"#), "a reply is sent")
+
+// a chosen folder of the phone, whose storage is this one
+let disk = FileManager.default
+let storage = folder.appendingPathComponent("storage47251"), here = folder.appendingPathComponent("here")
+func text(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+func write(_ text: String, _ url: URL) throws {
+    try disk.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try text.write(to: url, atomically: true, encoding: .utf8)
+}
+func names(_ url: URL) -> [String] { ((try? disk.subpathsOfDirectory(atPath: url.path)) ?? []).sorted() }
+func finished() { wait(10) { phone.transfers.allSatisfy(\.done) } }
+check(phone.canChooseFolder, "the phone accepts a chosen folder")
+let note = here.appendingPathComponent("note.txt"), photos = storage.appendingPathComponent("Photos")
+try disk.createDirectory(at: photos, withIntermediateDirectories: true)
+try write("one", note)
+phone.send(file: note, to: "Photos")
+finished()
+try write("two", note)
+phone.send(file: note, to: "Photos")
+finished()
+check(text(photos.appendingPathComponent("note.txt")) == "one" && text(photos.appendingPathComponent("note (2).txt")) == "two"
+      && phone.transfers.first?.place == "Photos", "a file goes into the chosen folder, and both are kept")
+for (path, reason) in [("../../mac", "not allowed"), ("Missing", "not exist")] {
+    phone.send(file: note, to: path)
+    finished()
+    check(phone.transfers.first?.error?.contains(reason) == true && !names(folder.appendingPathComponent("mac")).contains("note.txt"),
+          "the folder \(path) is refused: \(phone.transfers.first?.error ?? "")")
+}
+let cut = here.appendingPathComponent("cut.bin")
+try Data(count: 8_000_000).write(to: cut)
+phone.send(file: cut, to: "Photos")
+finished()
+check(phone.transfers.first?.error != nil && names(photos) == ["note (2).txt", "note.txt"], "an interrupted upload is an error")
+
+// folders
+let trip = here.appendingPathComponent("Trip")
+try write("a", trip.appendingPathComponent("a.txt"))
+try write("", trip.appendingPathComponent("in/deep/empty.txt"))
+try write("b", trip.appendingPathComponent("in/b.txt"))
+try disk.createDirectory(at: trip.appendingPathComponent("nothing"), withIntermediateDirectories: true)
+try disk.createSymbolicLink(at: trip.appendingPathComponent("link"), withDestinationURL: note)
+let content = ["a.txt", "in", "in/b.txt", "in/deep", "in/deep/empty.txt", "nothing"]
+for _ in 0..<2 {
+    phone.send(file: trip, to: "Photos")
+    finished()
+}
+check(names(photos.appendingPathComponent("Trip")) == content && names(photos.appendingPathComponent("Trip (2)")) == content
+      && phone.transfers.first?.error == nil, "a folder is sent entirely, except its links, and both are kept")
+let desk = folder.appendingPathComponent("desk")
+try write("mine", desk.appendingPathComponent("Trip"))
+var failure: Error??
+phone.receive(PhoneItem(name: "Trip", path: "Photos/Trip", folder: true), as: desk.appendingPathComponent("Trip")) { failure = .some($0) }
+finished()
+check(names(desk.appendingPathComponent("Trip (2)")) == content && text(desk.appendingPathComponent("Trip (2)/in/b.txt")) == "b"
+      && text(desk.appendingPathComponent("Trip")) == "mine", "a folder is received where it is dropped, and both are kept")
+try write("x", trip.appendingPathComponent("cut.bin"))
+phone.send(file: trip, to: "Photos")
+finished()
+check(phone.transfers.first?.error?.contains("1 of 4") == true, "an interrupted folder tells what was sent")
+
+// promises, as the Finder asks for them
+func drop(_ item: PhoneItem, _ url: URL) {
+    let promise = PhonePromise(item, of: phone), provider = promise.provider
+    failure = nil
+    promise.filePromiseProvider(provider, writePromiseTo: url) { failure = .some($0) }
+    wait(10) { failure != nil }
+}
+drop(PhoneItem(name: "note.txt", path: "Photos/note.txt", folder: false), desk.appendingPathComponent("note.txt"))
+check(text(desk.appendingPathComponent("note.txt")) == "one" && (failure ?? nil) == nil, "a file is received where it is dropped")
+let before = names(desk)
+var told: String?
+phone.onMessage = { told = $0 }
+drop(PhoneItem(name: "x", path: "x", folder: false), desk.appendingPathComponent("x"))
+check((failure ?? nil) != nil && told != nil && names(desk) == before, "an interrupted drop is told, and leaves nothing")
+let strange = PhonePromise(PhoneItem(name: "../.a:b", path: "x", folder: false), of: phone)
+check(strange.filePromiseProvider(strange.provider, fileNameForType: "") == "a_b", "the name of a promise does not escape")
+check(["a.zzz", "a", "a.jpg", "a.app"].allSatisfy { !PhonePromise(PhoneItem(name: $0, path: $0, folder: false), of: phone).provider.fileType.isEmpty },
+      "any type can be promised")
+
+// inside the phone
+var errors: [String]?
+func move(_ paths: [String], _ target: String) -> [String] {
+    errors = nil
+    phone.move(paths.map { PhoneItem(name: folderName($0), path: $0, folder: false) }, to: target) { errors = $0 }
+    wait(5) { errors != nil }
+    return errors ?? ["no answer"]
+}
+try write("three", storage.appendingPathComponent("note.txt"))
+check(move(["note.txt", "Photos/Trip (2)"], "Photos/Trip") == [] && !disk.fileExists(atPath: storage.appendingPathComponent("note.txt").path)
+      && names(photos.appendingPathComponent("Trip/Trip (2)")) == content, "files and folders are moved")
+try write("four", storage.appendingPathComponent("note.txt"))
+check(move(["note.txt"], "Photos") == [] && text(photos.appendingPathComponent("note (3).txt")) == "four"
+      && text(photos.appendingPathComponent("note.txt")) == "one", "a move keeps both")
+check(move(["Photos", "../mac.pem", "Photos/note.txt"], "Photos/Trip").count == 2
+      && disk.fileExists(atPath: certificate) && text(photos.appendingPathComponent("Trip/note (2).txt")) == "one",
+      "refused moves are told, and the others are done")
+
+// the window
+var ended = false, windowError: String?
+let mirror = try Mirror { Connection(to: endpoint(47251), identity: identity, expecting: saved.fingerprint, queue: $0) }
+mirror.onEnd = {
+    windowError = $0
+    ended = true
+}
+mirror.start(executable: wrappy, resources: resources, title: "Wrappy Link test")
+wait(12) { log().contains(#""open": "control""#) || ended }
+check(["video", "audio", "control"].allSatisfy { log().contains("\"open\": \"\($0)\"") }, "the window opens its streams")
+wait(seconds) { ended }
+check(!ended, "the window stays open \(windowError ?? "")")
+mirror.stop()
+wait(5) { ended }
+check(ended, "the window is closed")
+
+phone.disconnect()
+phones.forEach { $0.terminate() }
+print(failures == 0 ? "All passed" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)

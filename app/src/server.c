@@ -15,6 +15,7 @@
 #include "util/process.h"
 #include "util/str.h"
 
+#define SC_LINK_TOKEN_LENGTH 32
 #define SC_SERVER_FILENAME "wrappy-server"
 
 #define SC_SERVER_PATH_DEFAULT PREFIX "/share/wrappy/" SC_SERVER_FILENAME
@@ -771,6 +772,73 @@ fail:
     return false;
 }
 
+// Open a stream to Wrappy Link, on this computer
+//
+// The secret proves that this process was started by it. Then, the type of the
+// stream is given by one byte.
+static sc_socket
+connect_to_link(struct sc_server *server, const char *token, char type) {
+    sc_socket socket = net_socket();
+    if (socket == SC_SOCKET_NONE) {
+        return SC_SOCKET_NONE;
+    }
+    char request[SC_LINK_TOKEN_LENGTH + 1];
+    memcpy(request, token, SC_LINK_TOKEN_LENGTH);
+    request[SC_LINK_TOKEN_LENGTH] = type;
+    if (!net_connect_intr(&server->intr, socket, IPV4_LOCALHOST,
+                          server->params.link_port)
+            || net_send_all_intr(&server->intr, socket, request,
+                                 sizeof(request))
+                                    != (ssize_t) sizeof(request)) {
+        net_close(socket);
+        return SC_SOCKET_NONE;
+    }
+    return socket;
+}
+
+static bool
+sc_server_connect_to_link(struct sc_server *server) {
+    const char *token = getenv("WRAPPY_LINK_TOKEN");
+    if (!token || strlen(token) != SC_LINK_TOKEN_LENGTH) {
+        LOGE("--link must be used by Wrappy Link");
+        return false;
+    }
+
+    server->serial = strdup(SC_LINK_SERIAL);
+    if (!server->serial) {
+        LOG_OOM();
+        return false;
+    }
+
+    const struct {
+        bool enabled;
+        char type;
+        sc_socket *socket;
+    } streams[] = {
+        {server->params.video, 'v', &server->video_socket},
+        {server->params.audio, 'a', &server->audio_socket},
+        {server->params.control, 'c', &server->control_socket},
+    };
+    for (unsigned i = 0; i < ARRAY_LEN(streams); ++i) {
+        if (!streams[i].enabled) {
+            continue;
+        }
+        *streams[i].socket = connect_to_link(server, token, streams[i].type);
+        if (*streams[i].socket == SC_SOCKET_NONE) {
+            LOGE("Could not connect to Wrappy Link");
+            return false; // the open sockets are closed on destroy
+        }
+    }
+
+    if (server->control_socket != SC_SOCKET_NONE) {
+        bool ok = net_set_tcp_nodelay(server->control_socket, true);
+        (void) ok; // error already logged
+    }
+
+    return device_read_info(&server->intr, server->video_socket,
+                            &server->info);
+}
+
 static void
 sc_server_on_terminated(void *userdata) {
     struct sc_server *server = userdata;
@@ -967,11 +1035,53 @@ sc_server_kill_adb_if_requested(struct sc_server *server) {
     }
 }
 
+static void
+wait_and_interrupt_sockets(struct sc_server *server) {
+    // Wait for server_stop()
+    sc_mutex_lock(&server->mutex);
+    while (!server->stopped) {
+        sc_cond_wait(&server->cond_stopped, &server->mutex);
+    }
+    sc_mutex_unlock(&server->mutex);
+
+    // Interrupt sockets to wake up socket blocking calls on the server
+
+    if (server->video_socket != SC_SOCKET_NONE) {
+        // There is no video_socket if --no-video is set
+        net_interrupt(server->video_socket);
+    }
+
+    if (server->audio_socket != SC_SOCKET_NONE) {
+        // There is no audio_socket if --no-audio is set
+        net_interrupt(server->audio_socket);
+    }
+
+    if (server->control_socket != SC_SOCKET_NONE) {
+        // There is no control_socket if --no-control is set
+        net_interrupt(server->control_socket);
+    }
+}
+
+static int
+run_link(struct sc_server *server) {
+    if (!sc_server_connect_to_link(server)) {
+        server->cbs->on_connection_failed(server, server->cbs_userdata);
+        return -1;
+    }
+    server->cbs->on_connected(server, server->cbs_userdata);
+    wait_and_interrupt_sockets(server);
+    return 0;
+}
+
 static int
 run_server(void *data) {
     struct sc_server *server = data;
 
     const struct sc_server_params *params = &server->params;
+
+    if (params->link_port) {
+        return run_link(server);
+    }
 
     // Execute "adb start-server" before "adb devices" so that daemon starting
     // output/errors is correctly printed in the console ("adb devices" output
@@ -1134,29 +1244,7 @@ run_server(void *data) {
     // Now connected
     server->cbs->on_connected(server, server->cbs_userdata);
 
-    // Wait for server_stop()
-    sc_mutex_lock(&server->mutex);
-    while (!server->stopped) {
-        sc_cond_wait(&server->cond_stopped, &server->mutex);
-    }
-    sc_mutex_unlock(&server->mutex);
-
-    // Interrupt sockets to wake up socket blocking calls on the server
-
-    if (server->video_socket != SC_SOCKET_NONE) {
-        // There is no video_socket if --no-video is set
-        net_interrupt(server->video_socket);
-    }
-
-    if (server->audio_socket != SC_SOCKET_NONE) {
-        // There is no audio_socket if --no-audio is set
-        net_interrupt(server->audio_socket);
-    }
-
-    if (server->control_socket != SC_SOCKET_NONE) {
-        // There is no control_socket if --no-control is set
-        net_interrupt(server->control_socket);
-    }
+    wait_and_interrupt_sockets(server);
 
     // Give some delay for the server to terminate properly
 #define WATCHDOG_DELAY SC_TICK_FROM_SEC(1)

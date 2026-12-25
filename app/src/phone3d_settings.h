@@ -23,6 +23,7 @@ enum sc_phone3d_toggle {
     SC_PHONE3D_TOGGLE_CLIPBOARD, // also copy the screenshots
     SC_PHONE3D_TOGGLE_SOUND, // record the sound
     SC_PHONE3D_TOGGLE_ON_TOP, // keep the window above the others
+    SC_PHONE3D_TOGGLE_FRONT_CAMERA, // draw the front camera over the screen
     SC_PHONE3D_TOGGLE_SCREEN_OFF, // turn the device screen off (not saved)
     SC_PHONE3D_TOGGLE_COUNT,
 };

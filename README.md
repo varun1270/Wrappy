@@ -31,6 +31,7 @@ Its features include:
  - physical [keyboard][hid-keyboard] and [mouse][hid-mouse] simulation (HID)
  - [gamepad](doc/gamepad.md) support
  - [OTG mode](doc/otg.md)
+ - [connection without adb](doc/link.md), by an app on the phone (macOS)
  - and more…
 
 [hid-keyboard]: doc/keyboard.md#physical-keyboard-simulation

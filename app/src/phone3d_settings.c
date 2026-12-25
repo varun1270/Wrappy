@@ -18,6 +18,7 @@ const char *const sc_phone3d_toggle_names[SC_PHONE3D_TOGGLE_COUNT] = {
     [SC_PHONE3D_TOGGLE_CLIPBOARD] = "Copy screenshots",
     [SC_PHONE3D_TOGGLE_SOUND] = "Record sound",
     [SC_PHONE3D_TOGGLE_ON_TOP] = "Always on top",
+    [SC_PHONE3D_TOGGLE_FRONT_CAMERA] = "Front camera hole",
     [SC_PHONE3D_TOGGLE_SCREEN_OFF] = "Device screen off",
 };
 
@@ -27,6 +28,7 @@ static const char *const TOGGLE_IDS[SC_PHONE3D_TOGGLE_COUNT] = {
     [SC_PHONE3D_TOGGLE_CLIPBOARD] = "screenshot-copy",
     [SC_PHONE3D_TOGGLE_SOUND] = "record-sound",
     [SC_PHONE3D_TOGGLE_ON_TOP] = "always-on-top",
+    [SC_PHONE3D_TOGGLE_FRONT_CAMERA] = "front-camera",
     [SC_PHONE3D_TOGGLE_SCREEN_OFF] = NULL,
 };
 
@@ -279,6 +281,7 @@ sc_phone3d_settings_init(struct sc_phone3d_settings *settings) {
     settings->toggles[SC_PHONE3D_TOGGLE_CLIPBOARD] = true;
     settings->toggles[SC_PHONE3D_TOGGLE_SOUND] = true;
     settings->toggles[SC_PHONE3D_TOGGLE_ON_TOP] = false;
+    settings->toggles[SC_PHONE3D_TOGGLE_FRONT_CAMERA] = true;
     settings->toggles[SC_PHONE3D_TOGGLE_SCREEN_OFF] = false;
     settings->showcase.shape = SC_SHOWCASE_SHAPE_TALL;
     settings->showcase.motion = SC_SHOWCASE_MOTION_SWAY;

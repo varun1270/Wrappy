@@ -777,6 +777,8 @@ sc_screen_init_phone3d(struct sc_screen *screen,
     sc_phone3d_set_model(&screen->phone, &sc_phone3d_models[settings->model]);
     sc_phone3d_set_color(&screen->phone, settings->colors[settings->model]);
     screen->phone.side_width = settings->buttons ? SC_PHONE3D_UI_WIDTH : 0;
+    screen->phone.front_camera =
+        settings->toggles[SC_PHONE3D_TOGGLE_FRONT_CAMERA];
 
     bool control = screen->controller && !screen->camera;
     if (params->always_on_top) {
@@ -2158,6 +2160,8 @@ sc_screen_apply_phone3d_toggle(struct sc_screen *screen,
         if (!SDL_SetWindowAlwaysOnTop(screen->window, on)) {
             LOGW("Could not set always on top: %s", SDL_GetError());
         }
+    } else if (toggle == SC_PHONE3D_TOGGLE_FRONT_CAMERA) {
+        screen->phone.front_camera = on;
     } else if (toggle == SC_PHONE3D_TOGGLE_SCREEN_OFF) {
         assert(screen->controller);
         struct sc_control_msg msg;
@@ -2496,6 +2500,7 @@ sc_screen_handle_phone3d_ui_event(struct sc_screen *screen,
                     phone->drag = SC_PHONE3D_DRAG_MOVE;
                     phone->move_x = event->button.x;
                     phone->move_y = event->button.y;
+                    phone->moved = false;
                 }
                 sc_screen_render(screen, false);
             }
@@ -2695,6 +2700,7 @@ sc_screen_handle_phone3d_event(struct sc_screen *screen,
                 phone->drag = SC_PHONE3D_DRAG_MOVE;
                 phone->move_x = event->button.x;
                 phone->move_y = event->button.y;
+                phone->moved = false;
                 return true;
             }
 
@@ -2733,6 +2739,7 @@ sc_screen_handle_phone3d_event(struct sc_screen *screen,
                     }
                     return true;
                 case SC_PHONE3D_DRAG_MOVE: {
+                    phone->moved = true;
                     // keep the same point of the window under the cursor
                     float x;
                     float y;
@@ -2771,7 +2778,10 @@ sc_screen_handle_phone3d_event(struct sc_screen *screen,
                                                SC_ACTION_UP);
                 phone->pressed = SC_PHONE3D_OUTSIDE;
                 sc_screen_render(screen, false);
-            } else if (drag != SC_PHONE3D_DRAG_MOVE) {
+            } else if (drag == SC_PHONE3D_DRAG_MOVE) {
+                sc_phone3d_ui_end_move(&screen->phone_ui, phone->moved);
+                sc_screen_render(screen, false);
+            } else {
                 if (drag == SC_PHONE3D_DRAG_SCREEN) {
                     sc_screen_track_showcase_touch(screen, event->button.x,
                                                    event->button.y, false);

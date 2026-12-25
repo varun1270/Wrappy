@@ -30,6 +30,7 @@ struct sc_phone3d {
     const struct sc_phone3d_model *model;
     int color; // index in model->colors
     struct sc_phone3d_model painted; // the model in this color
+    bool front_camera; // draw it over the screen
     // width reserved on the right of the phone, for the user interface
     float side_width;
     // drawn over the phone, or NULL
@@ -45,6 +46,7 @@ struct sc_phone3d {
     enum sc_phone3d_part pressed; // side button being held
     float move_x; // cursor position in the window while moving it
     float move_y;
+    bool moved; // the pointer has moved since the start of the drag
 
     // set by sc_phone3d_layout()
     float content_width; // size of the content on the display, in millimeters

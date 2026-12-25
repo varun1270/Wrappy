@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'com.wrappy.link'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.wrappy.link'
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        // it is not published on the Play Store
+        disable 'QueryAllPackagesPermission', 'ManageExternalStorage'
+    }
+}
+
+dependencies {
+    implementation 'com.google.zxing:core:3.5.3' // to scan the QR code
+    testImplementation 'junit:junit:4.13.2'
+}

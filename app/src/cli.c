@@ -117,6 +117,7 @@ enum {
     OPT_VD_DESKTOP_MODE,
     OPT_PHONE_3D,
     OPT_FOLLOW_INPUT,
+    OPT_LINK,
     OPT_PHONE_SKIN,
     OPT_PHONE_MODEL,
 };
@@ -792,6 +793,16 @@ static const struct sc_option options[] = {
                 "This is how a 3D phone gives its input to those opened from "
                 "it.\n"
                 "Requires --phone-3d.",
+    },
+    {
+        .longopt_id = OPT_LINK,
+        .longopt = "link",
+        .argdesc = "port",
+        .text = "Mirror the phone connected to Wrappy Link, which listens on "
+                "this local port, without using adb.\n"
+                "This is how Wrappy Link starts this window. It gives the "
+                "secret of the connection in the environment variable "
+                "WRAPPY_LINK_TOKEN.",
     },
     {
         .longopt_id = OPT_PHONE_MODEL,
@@ -2776,6 +2787,11 @@ parse_args_with_getopt(struct wrappy_cli_args *args, int argc, char *argv[],
             case OPT_PHONE_3D:
                 opts->phone_3d = true;
                 break;
+            case OPT_LINK:
+                if (!parse_port(optarg, &opts->link_port)) {
+                    return false;
+                }
+                break;
             case OPT_FOLLOW_INPUT:
                 opts->follow_input = true;
                 break;
@@ -3318,6 +3334,14 @@ validate_args(struct wrappy_cli_args *args) {
                  "--no-vd-system-decorations");
             return false;
         }
+    }
+
+    if (opts->link_port && (opts->serial || opts->select_usb
+                || opts->select_tcpip || opts->tcpip || opts->list
+                || opts->otg || opts->new_display || !opts->video)) {
+        LOGE("--link mirrors the screen of the phone connected to Wrappy "
+             "Link, it is incompatible with the options using adb");
+        return false;
     }
 
     if (opts->follow_input && !opts->phone_3d) {

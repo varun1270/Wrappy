@@ -23,6 +23,8 @@
 #define MARGIN_X 12.f
 #define MARGIN_Y 14.f
 
+// how much the content may be stretched to fill the display
+#define MAX_CONTENT_STRETCH 0.05f
 #define CAMERA_DISTANCE 580.f
 #define ROTATION_SPEED 0.008f // radians per pixel
 #define SNAP_ANGLE (3.f * PI / 180)
@@ -63,8 +65,6 @@ static const struct material GLASS = {0.015f, 0.015f, 0.02f, 0.06f, 60, false};
 static const struct material BLACK = {0.038f, 0.036f, 0.038f, 0.05f, 60, false};
 static const struct material LASER = {0.10f, 0.08f, 0.07f, 0.04f, 30, false};
 static const struct material HOLE = {0.02f, 0.02f, 0.03f, 0, 1, false};
-static const struct material LENS_CORE = {0.05f, 0.06f, 0.14f, 0.40f, 80,
-                                          false};
 
 // a ring of the side of a slab, between its bottom and top faces
 struct ring {
@@ -3420,6 +3420,28 @@ draw_body_details(struct batch *batch, const struct camera *camera) {
 #undef ANTENNA
 }
 
+// a spot on the front, fading out from its center
+static void
+draw_front_glint(struct batch *batch, const struct camera *camera,
+                 struct vec3 center, float radius, const float color[3]) {
+    SDL_FPoint s = project(camera, center);
+    SDL_Vertex middle = vertex(s.x, s.y, (SDL_FColor) {color[0], color[1],
+                                                       color[2], 1});
+    SDL_FColor edge = {color[0], color[1], color[2], 0};
+    SDL_Vertex previous = middle;
+    for (int i = 0; i <= OUTLINE_POINTS; ++i) {
+        float x, y, nx, ny;
+        get_outline_point(radius, radius, radius, 2, 0, i % OUTLINE_POINTS,
+                          &x, &y, &nx, &ny);
+        SDL_FPoint p = project(camera, add(center, vec3(x, y, 0)));
+        SDL_Vertex current = vertex(p.x, p.y, edge);
+        if (i) {
+            batch_triangle(batch, middle, previous, current);
+        }
+        previous = current;
+    }
+}
+
 // the punch hole of the front camera, or the Dynamic Island
 static void
 draw_front_camera(struct batch *batch, const struct camera *camera) {
@@ -3434,9 +3456,21 @@ draw_front_camera(struct batch *batch, const struct camera *camera) {
     draw_decal(batch, camera, center, x, y, z, hw, hh, hh, &HOLE);
     // the camera is at the right end of the island
     center.x = hw - hh;
-    float radius = 0.5f * fminf(hh, 2.25f);
-    draw_decal(batch, camera, center, x, y, z, radius, radius, radius,
-               &LENS_CORE);
+    const struct sc_phone3d_front_lens *lens = &model->front_lens;
+    struct material rim = {lens->rim, lens->rim, lens->rim, 0.10f, 80, false};
+    float r = lens->rim_radius;
+    draw_decal(batch, camera, center, x, y, z, r, r, r, &rim);
+    r -= 0.08f;
+    draw_decal(batch, camera, center, x, y, z, r, r, r, &HOLE);
+    struct material glass = {lens->color[0], lens->color[1], lens->color[2],
+                             0.10f, 80, false};
+    r = lens->radius;
+    draw_decal(batch, camera, center, x, y, z, r, r, r, &glass);
+    for (unsigned i = 0; i < ARRAY_LEN(lens->glints); ++i) {
+        const struct sc_phone3d_glint *glint = &lens->glints[i];
+        draw_front_glint(batch, camera, add(center, vec3(glint->x, glint->y, 0)),
+                         glint->radius, glint->color);
+    }
 }
 
 // half of the width of the display at the height y, following its corners
@@ -3465,7 +3499,7 @@ is_in_screen(const struct sc_phone3d *phone, float x, float y) {
                              get_display_half_width(phone->model, y));
 }
 
-// the content is centered on the display, with its own aspect ratio
+// the content is centered on the display, with (almost) its own aspect ratio
 static void
 model_to_content(const struct sc_phone3d *phone, float x, float y, float *u,
                  float *v) {
@@ -3741,6 +3775,7 @@ sc_phone3d_init(struct sc_phone3d *phone) {
     phone->model = &sc_phone3d_models[0];
     phone->color = 0;
     sc_phone3d_model_paint(&phone->painted, phone->model, 0);
+    phone->front_camera = true;
     phone->side_width = 0;
     phone->overlay = NULL;
     phone->overlay_userdata = NULL;
@@ -3751,6 +3786,7 @@ sc_phone3d_init(struct sc_phone3d *phone) {
     phone->pressed = SC_PHONE3D_OUTSIDE;
     phone->move_x = 0;
     phone->move_y = 0;
+    phone->moved = false;
     phone->back_texture = NULL;
     phone->camera_plate_texture = NULL;
     phone->flash_texture = NULL;
@@ -3903,6 +3939,19 @@ sc_phone3d_layout(struct sc_phone3d *phone, struct sc_size viewport,
     phone->content_width = content_size.width * content_scale;
     phone->content_height = content_size.height * content_scale;
     phone->landscape = content_size.width > content_size.height;
+
+    // fill the display if the proportions are almost the same, otherwise thin
+    // black bars would cut its round corners
+    float display_width = phone->landscape ? phone->model->display_height
+                                           : phone->model->display_width;
+    float display_height = phone->landscape ? phone->model->display_width
+                                            : phone->model->display_height;
+    if (phone->content_width > display_width * (1 - MAX_CONTENT_STRETCH)
+            && phone->content_height
+                    > display_height * (1 - MAX_CONTENT_STRETCH)) {
+        phone->content_width = display_width;
+        phone->content_height = display_height;
+    }
 
     float width;
     float height;
@@ -4129,7 +4178,9 @@ draw_phone(struct sc_phone3d *phone, SDL_Renderer *renderer,
             draw_screen_edge(&batch, &content);
         }
         draw_screen_glare(&batch, &display, phone);
-        draw_front_camera(&batch, &camera);
+        if (phone->front_camera) {
+            draw_front_camera(&batch, &camera);
+        }
     }
 
     // what is in front of the body

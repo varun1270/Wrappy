@@ -108,6 +108,7 @@ enum button {
     BUTTON_ROTATE,
     BUTTON_TOOLS,
     BUTTON_SETTINGS,
+    BUTTON_MOVE,
     BUTTON_FULLSCREEN,
     BUTTON_CLOSE,
     BUTTON_COUNT,
@@ -118,12 +119,13 @@ static_assert(BUTTON_COUNT == SC_PHONE3D_DOCK_BUTTONS, "buttons");
 // the buttons are grouped in capsules
 #define GROUP_COUNT 4
 static const int BUTTON_GROUPS[BUTTON_COUNT] = {
-    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3,
 };
 
 static const char *const BUTTON_LABELS[BUTTON_COUNT] = {
     "Phones", "Skins", "Flip", "Tilt", "Screenshot", "Record", "Showcase",
-    "Back", "Home", "Recents", "Landscape", "Tools", "Settings", "Full screen", "Close",
+    "Back", "Home", "Recents", "Landscape", "Tools", "Settings", "Move",
+    "Full screen", "Close",
 };
 
 // the angles of the phone
@@ -772,6 +774,17 @@ draw_icon(SDL_Renderer *renderer, enum button button, bool fullscreen, float x,
                 SQUARE(i & 1 ? 1.4f : -7.4f, i & 2 ? 1.4f : -7.4f, 6, 1.7f);
             }
             break;
+        case BUTTON_MOVE:
+            // arrows in the four directions
+            LINE(-9, 0, 9, 0);
+            LINE(0, -9, 0, 9);
+            for (int i = -1; i <= 1; i += 2) {
+                LINE(i * 9, 0, i * 6.2f, -2.8f);
+                LINE(i * 9, 0, i * 6.2f, 2.8f);
+                LINE(0, i * 9, -2.8f, i * 6.2f);
+                LINE(0, i * 9, 2.8f, i * 6.2f);
+            }
+            break;
         case BUTTON_FULLSCREEN:
             for (int i = 0; i < 4; ++i) {
                 float sx = i & 1 ? 1 : -1;
@@ -1055,6 +1068,9 @@ is_button_shown(const struct sc_phone3d_ui *ui, enum button button) {
     bool device = button == BUTTON_BACK || button == BUTTON_HOME
                || button == BUTTON_APP_SWITCH || button == BUTTON_ROTATE
                || button == BUTTON_TOOLS;
+    if (button == BUTTON_MOVE && ui->fullscreen) {
+        return false; // there is nowhere to move to
+    }
     return ui->control || !device;
 }
 
@@ -2902,7 +2918,8 @@ render_dock(const struct sc_phone3d_ui *ui, SDL_Renderer *renderer) {
             || (i == BUTTON_TILT && ui->panel == SC_PHONE3D_PANEL_TILT)
             || (i == BUTTON_SHOWCASE
                     && ui->panel == SC_PHONE3D_PANEL_SHOWCASE)
-            || (i == BUTTON_TOOLS && ui->panel == SC_PHONE3D_PANEL_LIST);
+            || (i == BUTTON_TOOLS && ui->panel == SC_PHONE3D_PANEL_LIST)
+            || (i == BUTTON_MOVE && ui->pressed == HIT_BUTTON + i);
         bool recording = i == BUTTON_RECORD && ui->recording_since;
         float cx = r.x + r.w / 2;
         float cy = r.y + r.h / 2;
@@ -3082,7 +3099,15 @@ sc_phone3d_ui_press(struct sc_phone3d_ui *ui, float x, float y) {
     if (is_dragging_slider(ui)) {
         drag_slider(ui, x);
     }
-    return ui->pressed == HIT_DOCK;
+    return ui->pressed == HIT_DOCK || ui->pressed == HIT_BUTTON + BUTTON_MOVE;
+}
+
+void
+sc_phone3d_ui_end_move(struct sc_phone3d_ui *ui, bool moved) {
+    if (!moved && ui->pressed == HIT_BUTTON + BUTTON_MOVE) {
+        sc_phone3d_ui_show_toast(ui, "Hold and drag to move");
+    }
+    ui->pressed = HIT_NONE;
 }
 
 static void

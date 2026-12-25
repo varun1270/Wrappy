@@ -380,6 +380,17 @@ if get_option('buildtype') == 'debug'
             'src/util/thread.c',
             'src/util/tick.c',
         ]],
+        ['test_phone3d_camera', [
+            'tests/test_phone3d_camera.c',
+            'src/phone3d.c',
+            'src/phone3d_backs.c',
+            'src/phone3d_model.c',
+            'src/phone3d_paint.c',
+            'src/phone3d_skin.c',
+            'src/util/log.c',
+            'src/util/thread.c',
+            'src/util/tick.c',
+        ]],
         ['test_phone3d_capture', [
             'tests/test_phone3d_capture.c',
             'src/phone3d_capture.c',
