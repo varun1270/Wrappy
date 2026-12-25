@@ -8,6 +8,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -25,9 +27,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * This phone as a monitor of the Mac: show the video it sends, on the whole screen.
+ * This phone as a monitor of the Mac: show the video it sends, on the whole screen, and send what its pen draws.
  *
  * It waits for the Mac when the connection is lost, until the user leaves it or the Mac stops it.
  */
@@ -45,6 +49,7 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
     private volatile int width;
     private volatile int height;
     private volatile DataOutputStream stream; // of the Mac which uses this display
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(); // the pen must not wait for the network
 
     /** Return null if this phone is not ready to be a display. */
     static DisplayActivity get() {
@@ -80,6 +85,7 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
         getWindow().setAttributes(params);
         view = new SurfaceView(this);
         view.getHolder().addCallback(this);
+        view.setPointerIcon(PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL)); // the one of the Mac is in the video
         message = new TextView(this);
         message.setText("Waiting for the Mac…");
         message.setTextColor(Color.WHITE);
@@ -133,7 +139,30 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
             active = null;
         }
         disconnect();
+        writer.shutdown();
         super.onDestroy();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            view.requestUnbufferedDispatch(event); // do not wait for the next frame of this screen
+        }
+        return draw(event) || super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        return draw(event) || super.onGenericMotionEvent(event); // the pen above the screen
+    }
+
+    private boolean draw(MotionEvent event) {
+        byte[] pen = Pen.read(event, view.getWidth(), view.getHeight());
+        DataOutputStream out = stream;
+        if (pen != null && pen.length > 0 && out != null) {
+            writer.execute(() -> write(out, pen));
+        }
+        return pen != null;
     }
 
     // while it waits, the phone can sleep
@@ -197,7 +226,7 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
      *
      * The Mac is told when each frame is received (0) and given to the screen (1), with the time of the frame and the
      * clock of this phone, to measure the delay and to send no more than what can be shown. The other answers are 2
-     * for an empty packet, and 3 when the screen has another size.
+     * for an empty packet, 3 when the screen has another size, and 4 for the pen (see Pen).
      */
     void play(InputStream input, OutputStream output) throws IOException {
         DataInputStream in = new DataInputStream(input);
@@ -310,7 +339,10 @@ public final class DisplayActivity extends Activity implements SurfaceHolder.Cal
     }
 
     private static void tell(DataOutputStream out, int what, long time, long clock) {
-        byte[] message = ByteBuffer.allocate(17).put((byte) what).putLong(time).putLong(clock).array();
+        write(out, ByteBuffer.allocate(17).put((byte) what).putLong(time).putLong(clock).array());
+    }
+
+    private static void write(DataOutputStream out, byte[] message) {
         synchronized (out) {
             try {
                 out.write(message);

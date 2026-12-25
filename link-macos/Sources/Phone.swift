@@ -67,6 +67,7 @@ final class Phone: ObservableObject, Identifiable {
     var charging: Bool { status["charging"] as? Bool ?? false }
     var ringing: Bool { status["ringing"] as? Bool ?? false }
     var media: JSON { status["media"] as? JSON ?? [:] }
+    var hasPen: Bool { status["pen"] as? Bool ?? false }
     func can(_ what: String) -> Bool { (status["can"] as? JSON)?[what] as? Bool ?? false }
 
     // events for the application
@@ -95,6 +96,7 @@ final class Phone: ObservableObject, Identifiable {
     private var displayShown = false
     private var displayPaused = false
     private var displayLost: Date?
+    private var penRefused = false // said only once
     private var consentRequest: UUID?
     private var queued: [() -> Void] = [] // transfers
 
@@ -339,6 +341,7 @@ final class Phone: ObservableObject, Identifiable {
         displayShown = false
         displayPaused = false
         displayLost = nil
+        penRefused = false
         extending = true
         monitor = Monitor(name: saved.name, serial: UInt32(id.prefix(8), radix: 16) ?? 1, text: displayText)
         send(["type": "display"])
@@ -439,6 +442,12 @@ final class Phone: ObservableObject, Identifiable {
             self.displayShown = true
             self.displayLost = nil
             if cable == nil { self.waitForCable(display) }
+        }
+        display.onPenRefused = { [weak self] in
+            guard let self, !self.penRefused else { return }
+            self.penRefused = true
+            Pen.askPermission()
+            self.onMessage("Allow Wrappy Link in System Settings, Privacy & Security, Accessibility, to draw with the pen.")
         }
         display.onEnd = { [weak self, weak display] reason in
             if let delay = display?.delay, !delay.frames.isEmpty {

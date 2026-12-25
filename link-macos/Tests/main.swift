@@ -34,13 +34,15 @@ check(Cable.devices("""
     192.168.1.5:5555 device product:a model:b transport_id:2
     USB2       unauthorized usb:1-2 transport_id:3
     """) == ["USB1"], "only the phones allowed by USB are used")
-func points(_ text: DisplayText, _ width: Int, _ height: Int) -> [Int] {
-    let size = text.points(width, height)
+func points(_ text: DisplayText, _ width: Int, _ height: Int, _ density: Double = 260) -> [Int] {
+    let size = text.points(width, height, density: density)
     return [size.width, size.height]
 }
 check(points(.larger, 2400, 1080) == [1200, 540] && points(.balanced, 720, 1600) == [630, 1400]
       && points(.smaller, 1600, 720) == [1600, 720] && points(.smaller, 1200, 600) == [1200, 600],
       "the display keeps the shape of the phone")
+check(points(.balanced, 2560, 1600, 274) == [1214, 760] && points(.smaller, 1600, 2560, 274) == [934, 1494]
+      && points(.balanced, 1340, 800, 179) == [1056, 630], "a tablet shows more")
 
 // the display, without adding a monitor
 func display(_ answer: JSON) -> (end: String, size: [Int]) {
@@ -71,6 +73,78 @@ check(display(["error": "locked"]).end.hasPrefix("lost"), "a locked phone can be
 check(display(["width": 100_000, "height": 720]).end.hasPrefix("lost"), "an invalid size is refused")
 let shown = display(["width": 720, "height": 1600, "dpi": 260])
 check(shown.end.hasPrefix("failed") && shown.size == [720, 1600], "the monitor has the size of the phone")
+
+// the pen, without posting its events: they are read as an app does. The messages are the ones of PenTest.java
+func pen(_ hex: String) -> PenState? {
+    PenState(Data(stride(from: 0, to: hex.count, by: 2).map {
+        UInt8(hex.dropFirst($0).prefix(2), radix: 16)!
+    }))
+}
+let rest = "00000000000000"
+var expected = PenState()
+expected.down = true
+expected.x = 0x8000 / 65535.0
+expected.y = 0x4000 / 65535.0
+expected.pressure = 1
+check(pen("0401" + "8000" + "4000" + "ffff" + "0000" + rest) == expected, "the pen is read as it was sent")
+let leaning = pen("0406" + "0000" + "0000" + "0000" + "d32d" + rest)
+check(leaning?.eraser == true && leaning?.button == true && leaning?.down == false
+      && leaning?.tiltX == -45 && leaning?.tiltY == 45, "with its eraser, button and tilt")
+check(pen("0101" + "8000" + "4000" + "ffff" + "0000" + rest) == nil && PenState(Data([4, 1])) == nil,
+      "another message is not a pen")
+
+var posted: [NSEvent] = []
+let tablet = Pen { if let event = NSEvent(cgEvent: $0) { posted.append(event) } }
+let bounds = CGRect(x: 1000, y: -200, width: 800, height: 500)
+func draw(_ change: (inout PenState) -> Void) -> [NSEvent] {
+    var state = PenState()
+    state.x = 0.5
+    state.y = 0.5
+    change(&state)
+    posted = []
+    tablet.move(state, in: bounds)
+    return posted
+}
+var events = draw { _ in }
+check(events.map(\.type) == [.tabletProximity, .mouseMoved] && events[0].isEnteringProximity
+      && events[0].pointingDeviceType == .pen, "the pen comes near the screen")
+check(events[1].cgEvent?.location == CGPoint(x: 1400, y: 50), "it points on the display of the tablet")
+events = draw { $0.down = true; $0.pressure = 0.25; $0.tiltX = 30; $0.tiltY = 30 }
+check(events.map(\.type) == [.leftMouseDown] && events[0].subtype == .tabletPoint && events[0].clickCount == 1,
+      "the tip draws")
+// NSEvent has only 256 levels, the field of the tablet has more
+check(abs(events[0].pressure - 0.25) < 0.004 && abs(events[0].cgEvent!.getDoubleValueField(.tabletEventPointPressure) - 0.25)
+      < 0.0001, "with its pressure: \(events[0].pressure)")
+check(abs(events[0].tilt.x - 0.5) < 0.01 && abs(events[0].tilt.y + 0.5) < 0.01, "and its tilt: \(events[0].tilt)")
+check(events[0].deviceID == 0x57, "of the same pen")
+events = draw { $0.down = true; $0.pressure = 0.75; $0.x = 1; $0.y = 1; $0.button = true }
+check(events.map(\.type) == [.leftMouseDragged] && abs(events[0].pressure - 0.75) < 0.004
+      && events[0].cgEvent?.location == CGPoint(x: 1799, y: 299), "a line stays on this display, whatever is pressed")
+check(draw { _ in }.map(\.type) == [.leftMouseUp], "the line ends")
+check(draw { $0.button = true }.map(\.type) == [.rightMouseDown] && draw { $0.button = true; $0.down = true }
+      .map(\.type) == [.rightMouseDragged] && draw { $0.down = true }.map(\.type) == [.rightMouseUp]
+      && draw { $0.down = true }.map(\.type) == [.mouseMoved] && draw { _ in }.map(\.type) == [.mouseMoved],
+      "its button is a right click, which does not draw when it is released")
+check(draw { $0.secondButton = true }.map(\.type) == [.otherMouseDown] && draw { _ in }.map(\.type) == [.otherMouseUp],
+      "the second one is a middle click")
+_ = draw { $0.down = true }
+_ = draw { _ in }
+check(draw { $0.down = true }.first?.clickCount == 2, "two taps are a double click")
+posted = []
+tablet.leave()
+check(posted.map(\.type) == [.leftMouseUp, .tabletProximity] && posted[1].isEnteringProximity == false,
+      "nothing stays pressed when the connection is lost")
+_ = draw { _ in }
+events = draw { $0.eraser = true }
+check(events.map(\.type) == [.tabletProximity, .tabletProximity, .mouseMoved] && events[1].pointingDeviceType == .eraser,
+      "the pen is turned to its eraser")
+posted = []
+tablet.leaveIfIdle()
+check(posted.isEmpty, "a pen which moves is near")
+wait(1.1)
+tablet.leaveIfIdle()
+check(posted.map(\.type) == [.tabletProximity], "without news, it is away")
+
 extension NWEndpoint {
     func with(_ host: String) -> NWEndpoint {
         guard case .hostPort(_, let port) = self else { return self }

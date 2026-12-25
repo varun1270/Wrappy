@@ -843,6 +843,7 @@ struct SettingsView: View {
     @ObservedObject var model: Model
     @ObservedObject var phone: Phone
     @State private var forgetting = false
+    @State private var penAllowed = Pen.allowed
 
     var body: some View {
         ScrollView {
@@ -874,6 +875,15 @@ struct SettingsView: View {
                             ForEach(DisplayText.allCases, id: \.self) { Text($0.title) }
                         }.labelsHidden().fixedSize()
                     }
+                    if phone.hasPen {
+                        row("Pen", "Draws in the apps on its display, with its pressure and its tilt") {
+                            if penAllowed {
+                                Text("Allowed").font(.system(size: 12.5)).foregroundStyle(Theme.dim)
+                            } else {
+                                SmallButton("Allow it on this Mac") { Pen.askPermission() }
+                            }
+                        }
+                    }
                     row("Encryption", "TLS 1.3, only between this phone and this Mac") {
                         Text(phone.id.prefix(16)).font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Theme.dim).textSelection(.enabled).help("The start of the key of the phone")
@@ -887,6 +897,10 @@ struct SettingsView: View {
                     SmallButton("Forget this phone") { forgetting = true }.foregroundStyle(Theme.bad)
                 }
             }.padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 28)
+        }
+        // back from the settings of macOS
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            penAllowed = Pen.allowed
         }
         .confirmationDialog("Forget \(phone.saved.name)?", isPresented: $forgetting) {
             Button("Forget", role: .destructive) { model.forget(phone.id) }

@@ -43,11 +43,14 @@ enum DisplayText: String, CaseIterable {
         }
     }
 
-    /// The size in points for a screen in pixels: the same for all the phones, which have about the same size.
-    func points(_ width: Int, _ height: Int) -> (width: Int, height: Int) {
+    /// The size in points for a screen in pixels: the same for all the phones, which have about the same size. A
+    /// tablet is bigger, so it shows more.
+    func points(_ width: Int, _ height: Int, density: Double) -> (width: Int, height: Int) {
         let short = min(width, height)
         // below 540, macOS refuses to use it
-        let wanted = min(short, self == .larger ? 540 : self == .balanced ? 630 : 720)
+        let phone = self == .larger ? 540 : self == .balanced ? 630 : 720
+        let tablet = Double(short) / density * (self == .larger ? 110 : self == .balanced ? 130 : 160)
+        let wanted = min(short, max(phone, Int(tablet)))
         func scaled(_ value: Int) -> Int { Int((Double(value * wanted) / Double(short) / 2).rounded()) * 2 }
         return (scaled(width), scaled(height))
     }
@@ -81,11 +84,13 @@ final class Monitor {
     /// Add it, or change it if it already exists. The size is the one of the screen, in pixels.
     func show(_ width: Int, _ height: Int, density: Double) -> Mode? {
         if display == nil {
+            // above, macOS finds no mode for a monitor which is not Retina, and remembers it for this serial
+            let density = min(200, max(100, density))
             let size = CGSize(width: Double(width) / density * 25.4, height: Double(height) / density * 25.4)
             display = link_display_create(name, serial, UInt32(max(width, height) * 2), size)
         }
         guard let display else { return nil }
-        let (points, lines) = text.points(width, height)
+        let (points, lines) = text.points(width, height, density: density)
         let retina = points < width
         // the same size again would move the windows, and lose a size chosen in the settings of macOS
         let changed = size != (points, lines)
@@ -114,7 +119,8 @@ final class Monitor {
 ///  - 0: a frame is received, 1: it is given to the screen; the time of the frame, and the clock of the
 ///    phone, in microseconds;
 ///  - 2: answer to an empty packet;
-///  - 3: the screen has rotated; its width and its height.
+///  - 3: the screen has rotated; its width and its height;
+///  - 4: the pen, see PenState.
 final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
     enum End {
         case stopped // by stop()
@@ -137,9 +143,14 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
     private var heard = 0.0
     private var stopped = false
     private(set) var delay = DisplayDelay()
+    private let pen = Pen()
+    private var screen: CGDirectDisplayID? // while it is captured
+    private var penAllowed = false
+    private var penChecked = 0.0
 
     /// Called on the main queue.
     var onStart: (CGDirectDisplayID) -> Void = { _ in }
+    var onPenRefused: () -> Void = {}
     var onEnd: (End) -> Void = { _ in }
 
     static var available: Bool { link_display_available() }
@@ -165,8 +176,7 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
                       Self.accepts(width, height) else {
                     return self.end(.lost(answer?["error"] as? String ?? "The phone can not be used as a display"))
                 }
-                // above, macOS finds no mode for a monitor which is not Retina, and remembers it for this serial
-                self.density = min(200, max(100, answer?["dpi"] as? Double ?? 200))
+                if let density = answer?["dpi"] as? Double, (100...800).contains(density) { self.density = density }
                 var codec = Data()
                 codec.append(big: UInt32(0x68323634)) // H.264
                 self.connection.send(codec)
@@ -197,6 +207,8 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func stopVideo() {
+        pen.leave()
+        screen = nil
         stream?.stopCapture { _ in }
         stream = nil
         if let encoder { VTCompressionSessionInvalidate(encoder) }
@@ -212,6 +224,7 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
             guard let self, !self.stopped else { return }
             if CACurrentMediaTime() - self.heard > 5 { return self.end(.lost("The phone does not answer")) }
             if self.size.width > 0 { self.connection.send(Data(count: 12)) }
+            self.pen.leaveIfIdle()
             self.watch()
         }
     }
@@ -296,6 +309,7 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
             self.queue.async {
                 guard stream === self.stream else { return }
                 if let error { return self.end(.lost(error.localizedDescription)) }
+                self.screen = display.displayID
                 DispatchQueue.main.async { self.onStart(display.displayID) }
             }
         }
@@ -415,6 +429,10 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
             guard let data else { return self.end(.lost(nil)) }
             let now = CACurrentMediaTime()
             self.heard = now
+            if let state = PenState(data) {
+                self.draw(state, now)
+                return self.readTimes()
+            }
             let values = [1, 9].map { start in
                 data.dropFirst(start).prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
             }
@@ -438,6 +456,19 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             self.readTimes()
         }
+    }
+
+    // MARK: Pen
+
+    private func draw(_ state: PenState, _ now: Double) {
+        guard let screen else { return }
+        if !penAllowed {
+            guard now - penChecked > 1 else { return }
+            penChecked = now
+            penAllowed = Pen.allowed // it can be allowed meanwhile
+            if !penAllowed { return DispatchQueue.main.async { self.onPenRefused() } }
+        }
+        pen.move(state, in: CGDisplayBounds(screen))
     }
 }
 

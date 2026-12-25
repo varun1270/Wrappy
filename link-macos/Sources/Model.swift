@@ -12,7 +12,17 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     @Published var selected: String?
     @Published var page = Page.home
     @Published private(set) var pairing: Pairing?
-    @Published var message: String?
+    @Published var message: String? {
+        didSet {
+            guard message == nil, !messages.isEmpty else { return }
+            // once the window has closed the previous one
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.message == nil, !self.messages.isEmpty else { return }
+                self.message = self.messages.removeFirst()
+            }
+        }
+    }
+    private var messages: [String] = [] // which wait until the one of a phone is closed
     @Published private(set) var found = 0
     @Published private(set) var networkDenied = false
     @Published var shareClipboard = UserDefaults.standard.object(forKey: "clipboard") as? Bool ?? true {
@@ -84,6 +94,14 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil,
                                                             queue: .main) { [weak self] _ in
             self?.phones.forEach { $0.resumeDisplay() }
+        }
+    }
+
+    private func say(_ text: String) {
+        if message == nil {
+            message = text
+        } else if message != text, !messages.contains(text) {
+            messages.append(text)
         }
     }
 
@@ -168,7 +186,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             if let phone, phone.connected { phone.send(self.mac.message) }
         }
         phone.onControl = { [weak self] in _ = self?.mac.handle($0) }
-        phone.onMessage = { [weak self] in self?.message = $0 }
+        phone.onMessage = { [weak self] in self?.say($0) }
         phone.onNotification = { [weak self, weak phone] notification, old in
             if let phone, !old { self?.show(notification, phone) }
         }

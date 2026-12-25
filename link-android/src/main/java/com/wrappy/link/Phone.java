@@ -36,6 +36,7 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.Size;
+import android.view.InputDevice;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -86,6 +87,7 @@ final class Phone {
         return Json.of("type", "status", "battery", level, "charging", charging,
                 "free", storage.getAvailableBytes(), "total", storage.getTotalBytes(),
                 "ringing", ringing != null, "media", media(),
+                "pen", hasPen(),
                 "folders", true, // it knows "folder" in put, and the requests "move" and "folder"
                 "can", Json.of("control", ControlService.get() != null,
                         "notifications", NotificationsService.get() != null,
@@ -93,6 +95,16 @@ final class Phone {
                         "sound", context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                 == PackageManager.PERMISSION_GRANTED),
                 "mirroring", ScreenService.get() != null);
+    }
+
+    private static boolean hasPen() {
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice device = InputDevice.getDevice(id);
+            if (device != null && device.supportsSource(InputDevice.SOURCE_STYLUS)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The cover of the current music. */

@@ -28,6 +28,7 @@ or a file manager, Android 13 and later first refuse _Control the screen_ and _N
 | Show the screen in the 3D phone | the agreement asked by Android each time |
 | Sound of the phone | _Sound_ |
 | Use the phone as a display of the Mac (needs _Screen Recording_ on the Mac) | opens at once with _Control the screen_, otherwise by a notification |
+| Draw in the apps of the Mac with the pen of a tablet, on its display (needs _Accessibility_ on the Mac) | |
 | Touch, scroll, type, paste, navigation and volume keys, drop files | _Control the screen_ |
 | Notifications: read, reply, press their buttons (such as to answer a call), dismiss | _Notifications and music_ |
 | Control the music | _Notifications and music_ |
@@ -59,6 +60,13 @@ is chosen in the settings or in the menu bar. If the connection is lost or the p
 stay on it for 10 seconds, then it is removed until the phone is back. When the screens of the Mac are off,
 the phone can sleep too. _Back_ or _Home_ on the phone stops it.
 
+A tablet or a phone with an active pen (such as the S Pen or a USI pen) is also a drawing tablet: use it as a
+display, move the window of the drawing app to it, and draw. The apps receive the pressure, the tilt, the eraser and
+the hover of the pen, as from any graphics tablet. Its button is a right click, the second one a middle click. macOS
+asks once to allow Wrappy Link in _Accessibility_, when the pen is first used. The fingers and the palm do nothing on
+the display, and neither does a passive stylus with a rubber tip, which Android can not distinguish from a finger. A
+tablet has more space than a phone, according to its size.
+
 Android sets some limits to the apps, which only adb can exceed:
 
  - what is copied on the phone is only sent by the button _Clipboard_ (also in the quick settings) or
@@ -89,7 +97,8 @@ Android sets some limits to the apps, which only adb can exceed:
    (option `--link`).
 
 A paired and unlocked Mac can do what was allowed on the phone, so only pair your own. The phone can only
-make the Mac ring, change its volume and turn off its display.
+make the Mac ring, change its volume and turn off its display. While it is used as a display, and if the Mac allows it
+in _Accessibility_, its pen can also click, but only on this display.
 
 ## Protocol
 
@@ -98,7 +107,8 @@ The phone listens on the port 47150 (or another one if it is in use) and adverti
 
  - `pair`: see [`Pairing.swift`](../link-macos/Sources/Pairing.swift);
  - `main`: messages in both directions, one JSON object per line;
- - `display`: the video of a virtual monitor of the Mac, see [`Display.swift`](../link-macos/Sources/Display.swift);
+ - `display`: the video of a virtual monitor of the Mac, see [`Display.swift`](../link-macos/Sources/Display.swift),
+   and the pen of the phone, see [`Pen.java`](../link-android/src/main/java/com/wrappy/link/Pen.java);
  - `video`, `audio`, `control`: the streams of [Wrappy](develop.md);
  - `get`: one file, `{"path": ...}`, `{"photo": id}` or `{"id": of an offer}`;
  - `put`: one file, with its `name` and `size`. With a `folder` (from the root of the shared storage), the phone
@@ -109,7 +119,7 @@ In `main`, `display` asks the phone to open its display, which answers `display-
 
 The requests `move` (`path`, to `folder`) and `folder` (create `name` in `path`) give the new `path`.
 The phone says `"folders": true` in its status if it knows them and the `folder` of `put`: otherwise the Mac only
-sends files to `Download/Wrappy Link`.
+sends files to `Download/Wrappy Link`. It says `"pen": true` if it has an active pen.
 
 ## Tests
 
