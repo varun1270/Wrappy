@@ -63,8 +63,9 @@ final class LeavesView extends View implements SensorEventListener {
     private final SensorManager sensors = getContext().getSystemService(SensorManager.class);
     private final float dp = getResources().getDisplayMetrics().density;
     private Shader porcelain;
-    private Bitmap blurred;
-    private Canvas small;
+    private Bitmap blurred; // never written again: the render thread may still read it, for the previous frame
+    private Bitmap draft;
+    private Canvas small; // on the draft
     private int[] pixels;
     private int[] other;
     private int state = -1;
@@ -221,8 +222,8 @@ final class LeavesView extends View implements SensorEventListener {
                 new float[]{0, 0.5f, 1}, Shader.TileMode.CLAMP));
         int width = w / SCALE + 2;
         int height = h / SCALE + 2;
-        blurred = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        small = new Canvas(blurred);
+        draft = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        small = new Canvas(draft);
         pixels = new int[width * height];
         other = new int[width * height];
     }
@@ -432,14 +433,14 @@ final class LeavesView extends View implements SensorEventListener {
     }
 
     private void blur() {
-        int w = blurred.getWidth();
-        int h = blurred.getHeight();
-        blurred.getPixels(pixels, 0, w, 0, 0, w, h);
+        int w = draft.getWidth();
+        int h = draft.getHeight();
+        draft.getPixels(pixels, 0, w, 0, 0, w, h);
         for (int pass = 0; pass < 2; ++pass) {
             box(pixels, other, w, h, 1, w);
             box(other, pixels, h, w, w, 1);
         }
-        blurred.setPixels(pixels, 0, w, 0, 0, w, h);
+        blurred = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
     }
 
     // the average of 3 pixels in one direction
