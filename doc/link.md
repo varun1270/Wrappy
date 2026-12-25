@@ -15,6 +15,9 @@ link-macos/build.sh        # build/Wrappy Link.app
 
 Copy the APK to the phone and open it, or use `adb install` once. The app itself never uses adb.
 
+The webcam is separate, since Apple only lets a paid team sign it: run `WRAPPY_TEAM=<team> link-macos/Camera/build.sh`
+before `link-macos/build.sh`, with `WRAPPY_LINK_TEAM=<team>` if Wrappy Link is signed by another one. Without it, the rest works.
+
 Then open both apps on the same Wi-Fi, and scan the QR code of the Mac with the phone. Once they are paired, they can also
 be connected without a common Wi-Fi, by the hotspot of the phone (see below).
 
@@ -30,6 +33,7 @@ or a file manager, Android 13 and later first refuse _Control the screen_ and _N
 | Sound of the phone | _Sound_ |
 | Use the phone as a display of the Mac (needs _Screen Recording_ on the Mac) | opens at once with _Control the screen_, otherwise by a notification |
 | Draw in the apps of the Mac with the pen of a tablet, on its display (needs _Accessibility_ on the Mac) | |
+| Use the phone as a webcam of the Mac, and as its microphone (needs _Wrappy Camera_ and _Wrappy Microphone_ on the Mac) | the camera and the microphone, asked the first time; opens at once with _Control the screen_, otherwise by a notification |
 | Touch, scroll, type, paste, navigation and volume keys, drop files | _Control the screen_ |
 | Notifications: read, reply, press their buttons (such as to answer a call), dismiss | _Notifications and music_ |
 | Control the music | _Notifications and music_ |
@@ -69,6 +73,22 @@ the hover of the pen, as from any graphics tablet. Its button is a right click, 
 asks once to allow Wrappy Link in _Accessibility_, when the pen is first used. The fingers and the palm do nothing on
 the display, and neither does a passive stylus with a rubber tip, which Android can not distinguish from a finger. A
 tablet has more space than a phone, according to its size.
+
+To use the phone as a webcam, open the _Camera_ page and add _Wrappy Camera_ to this Mac, once: macOS asks to allow it in
+_System Settings, General, Login Items & Extensions_. Then choose _Use it as a webcam_, there or in the menu bar, and choose
+_Wrappy Camera_ in FaceTime, Zoom, Meet, OBS or another app. The phone only opens its camera while an app shows it, or while the
+page is visible: the rest of the time, the apps see the logo. A notification on the phone can stop it.
+
+It uses the USB cable under the same conditions as the display, and the Wi-Fi otherwise. It changes to the cable once it is
+connected, and comes back by itself after a lost connection or a phone call. On a slow Wi-Fi, the quality of the picture is
+reduced. The picture is upright in all positions, but only fills the window if the phone is held sideways. The lens, the zoom,
+the brightness, the light and the mirror can be changed during a call. Some phones hide their additional lenses from the apps.
+_Keep me in the middle_ finds the faces on the Mac, and follows them slowly. By USB, the phone then sends more pixels (1440p),
+so that the part shown stays sharp.
+It works best with the phone held sideways: an upright picture is narrow, and has black sides if you are very near.
+
+_Use its microphone_ adds _Wrappy Microphone_, with the password of an administrator. It is a driver of the sound system, in
+`/Library/Audio/Plug-Ins/HAL`: delete it there to remove it. The phone only records while an app listens to it.
 
 To use the internet of the phone, type the name and the password of its hotspot in the settings, once: Android does
 not tell them to the apps. Then choose _Use its internet_ in the menu bar. Android does not let an app turn on the
@@ -112,6 +132,9 @@ Android sets some limits to the apps, which only adb can exceed:
  - By Bluetooth, the phone only accepts to turn its hotspot on or off. The request is signed by the key of a paired Mac,
    for a number that the phone chose for it: nobody can create or repeat it. While a Mac is paired and _Bluetooth_ is
    allowed, the devices nearby can see that a phone has Wrappy Link, but not its name.
+ - The phone only sends its camera and its microphone to the Mac for which the user has started them, and shows it by a notification.
+   _Wrappy Camera_ only accepts the pictures of Wrappy Link, which it recognizes by its signature. The faces are only looked for
+   on the Mac, and nothing is kept.
  - What is marked as private by the password managers is not sent by the shared clipboard.
  - Wrappy connects to Wrappy Link on a port of this Mac only, with a secret given in its environment
    (option `--link`).
@@ -129,6 +152,8 @@ The phone listens on the port 47150 (or another one if it is in use) and adverti
  - `main`: messages in both directions, one JSON object per line;
  - `display`: the video of a virtual monitor of the Mac, see [`Display.swift`](../link-macos/Sources/Display.swift),
    and the pen of the phone, see [`Pen.java`](../link-android/src/main/java/com/wrappy/link/Pen.java);
+ - `camera`: the video of the camera, see [`Webcam.swift`](../link-macos/Sources/Webcam.swift), and `microphone`: its sound, see
+   [`Microphone.swift`](../link-macos/Sources/Microphone.swift);
  - `video`, `audio`, `control`: the streams of [Wrappy](develop.md);
  - `get`: one file, `{"path": ...}`, `{"photo": id}` or `{"id": of an offer}`;
  - `put`: one file, with its `name` and `size`. With a `folder` (from the root of the shared storage), the phone
@@ -136,6 +161,10 @@ The phone listens on the port 47150 (or another one if it is in use) and adverti
 
 In `main`, `display` asks the phone to open its display, which answers `display-ready` each time it is visible.
 `display-end` (from the phone) and `display-stop` (from the Mac) close it.
+
+In the same way, `camera` asks to use the phone as a webcam, which answers `camera-ready`, and `camera-end` or `camera-stop` ends it.
+It contains the settings (`lens`, `zoom`, `exposure` from -1 to 1, `microphone`), which `camera-set` changes. The phone says
+`"camera": true` in its status if it knows them.
 
 The requests `move` (`path`, to `folder`) and `folder` (create `name` in `path`) give the new `path`.
 The phone says `"folders": true` in its status if it knows them and the `folder` of `put`: otherwise the Mac only
@@ -153,5 +182,6 @@ notification must be tapped on the phone, or 0.
 
 `link-android/build.sh` runs the tests of the phone app. `link-macos/test.sh` checks the Mac side
 with a simulated phone ([`fake_phone.py`](../link-macos/Tests/fake_phone.py)), including the refusal
-of a wrong secret, of an unknown Mac and of an impostor.
+of a wrong secret, of an unknown Mac and of an impostor. It also runs the driver of the microphone without installing it
+([`microphone.c`](../link-macos/Tests/microphone.c)). `link-macos/screens.sh` saves a picture of each page.
 [`real_phone.swift`](../link-macos/Tests/real_phone.swift) does the same with a real phone.

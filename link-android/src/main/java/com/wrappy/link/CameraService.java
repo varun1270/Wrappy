@@ -1,10 +1,12 @@
 package com.wrappy.link;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
@@ -15,9 +17,13 @@ import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -31,6 +37,8 @@ import android.util.Size;
 import android.view.OrientationEventListener;
 import android.view.Surface;
 
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -38,6 +46,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -47,28 +56,77 @@ import java.util.concurrent.TimeUnit;
 public final class CameraService extends Service {
     static final String STOP = "com.wrappy.link.STOP_CAMERA";
     private static final int FPS = 30;
-    private static final int IDLE = 30_000; // ms without a Mac
+    private static final int IDLE = 60_000; // ms between two checks that the Mac is still there
     /** How many frames can be on their way: more would only add delay. */
     private static final int LIMIT = 8;
+    private static final Size DETAIL = new Size(2560, 1440);
 
     private static volatile CameraService active;
     private static volatile String mac; // which can use it
+    private static volatile Wanted wanted = new Wanted(new JSONObject());
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable idle = this::end;
+    private final Runnable idle = this::checkMac;
+    private boolean alone; // the Mac was already away at the last check
+    private boolean microphone; // Android lets it be used
     private OrientationEventListener orientation;
     private volatile int held; // how the phone is held, in degrees
     private volatile boolean stopped;
-    private Stream stream;
+    private volatile Stream stream;
 
     /** Return null if the camera is not shared. */
     static CameraService get() {
         return active;
     }
 
+    /** What the Mac chose. */
+    private static final class Wanted {
+        final String lens;
+        final float zoom;
+        final double exposure; // from -1 to 1
+        final boolean detail; // more than what is shown, since the Mac will crop it
+        final boolean microphone;
+
+        Wanted(JSONObject values) {
+            lens = values.optString("lens");
+            zoom = (float) Math.max(1, values.optDouble("zoom", 1));
+            exposure = values.optDouble("exposure", 0);
+            detail = values.optBoolean("detail");
+            microphone = values.optBoolean("microphone");
+        }
+    }
+
     /** Only this Mac can use the camera. */
-    static void use(String fingerprint) {
+    static void use(String fingerprint, JSONObject values) {
         mac = fingerprint;
+        set(values);
+    }
+
+    /** The lens and the detail are only used by the next connection. */
+    static void set(JSONObject values) {
+        wanted = new Wanted(values);
+        CameraService service = active;
+        Stream current = service == null ? null : service.stream;
+        if (current != null) {
+            current.apply();
+        }
+    }
+
+    static boolean wantsMicrophone() {
+        return wanted.microphone;
+    }
+
+    /** The microphone can only be added while an activity is visible. */
+    static boolean isReady() {
+        CameraService service = active;
+        return service != null && (service.microphone || !wanted.microphone);
+    }
+
+    /** The light is not available to the rest of the app while the camera is open. */
+    static boolean light(boolean on) {
+        CameraService service = active;
+        Stream current = service == null ? null : service.stream;
+        return current != null && current.light(on);
     }
 
     static boolean isFor(String fingerprint) {
@@ -90,13 +148,15 @@ public final class CameraService extends Service {
                 new Intent(this, CameraService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, LinkService.CHANNEL_SCREEN)
                 .setSmallIcon(R.drawable.ic_link)
-                .setContentTitle("Your Mac uses this camera")
-                .setContentText("Encrypted, only for the Mac you paired")
+                .setContentTitle("Webcam of your Mac")
+                .setContentText("The camera is only on while an app of the Mac uses it")
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
                 .build();
+        microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(3, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+            startForeground(3, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    | (microphone ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
         } else {
             startForeground(3, notification);
         }
@@ -118,6 +178,17 @@ public final class CameraService extends Service {
         LinkService.send(Json.of("type", "camera-ready"));
         LinkService.changed();
         return START_NOT_STICKY;
+    }
+
+    // the camera is off meanwhile, so it can wait for a call of the Mac
+    private void checkMac() {
+        boolean away = !LinkService.isConnected(mac);
+        if (away && alone) {
+            end();
+            return;
+        }
+        alone = away;
+        handler.postDelayed(idle, IDLE);
     }
 
     // by the user, or because the Mac is away
@@ -143,8 +214,8 @@ public final class CameraService extends Service {
     /**
      * Send the video until the Mac or the user stops it.
      *
-     * After a line of JSON, it is in the format of Wrappy (see PacketWriter), with the rotation to apply in each
-     * session. The Mac answers one byte for each frame it receives.
+     * After a line of JSON, which gives the lenses, it is in the format of Wrappy (see PacketWriter), with the
+     * rotation to apply in each session. The Mac answers one byte for each frame it receives.
      */
     void play(InputStream in, OutputStream out) throws IOException {
         Stream current = new Stream(in, out);
@@ -177,9 +248,54 @@ public final class CameraService extends Service {
                 notifyAll();
             }
             if (!stopped) {
+                alone = false;
                 handler.postDelayed(idle, IDLE);
             }
         }
+    }
+
+    /** Send the sound of the microphone, until the Mac closes it: 16 bits, 48 kHz, one channel, little endian. */
+    void listen(OutputStream out) throws IOException {
+        AudioRecord record = null;
+        try {
+            record = microphone ? createRecord() : null;
+            if (record != null) {
+                record.startRecording();
+            }
+        } catch (RuntimeException e) {
+            Log.w("WrappyLink", "The microphone is not available", e);
+            if (record != null) {
+                record.release();
+                record = null;
+            }
+        }
+        if (record == null) {
+            out.write((Json.of("error", "The microphone of the phone is not allowed") + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            return;
+        }
+        try {
+            out.write("{\"ready\":true}\n".getBytes(StandardCharsets.UTF_8));
+            byte[] pcm = new byte[480 * 2]; // 10 ms
+            while (!stopped) {
+                int size = record.read(pcm, 0, pcm.length);
+                if (size <= 0) {
+                    return;
+                }
+                out.write(pcm, 0, size);
+                out.flush();
+            }
+        } finally {
+            record.release();
+        }
+    }
+
+    @SuppressLint("MissingPermission") // see microphone
+    private static AudioRecord createRecord() {
+        return new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+                .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                .setBufferSizeInBytes(48000 / 5 * 2).build();
     }
 
     /** The video, during one connection. */
@@ -195,6 +311,11 @@ public final class CameraService extends Service {
         private boolean ready;
         private volatile String error;
         private CameraDevice camera;
+        private Lens lens;
+        private Handler thread;
+        private CameraCaptureSession session; // only used by its thread, as the request
+        private CaptureRequest.Builder request;
+        private boolean light;
 
         Stream(InputStream in, OutputStream out) {
             this.in = in;
@@ -203,25 +324,26 @@ public final class CameraService extends Service {
         }
 
         void run() throws IOException {
-            HandlerThread thread = new HandlerThread("camera");
-            thread.start();
+            HandlerThread looper = new HandlerThread("camera");
+            looper.start();
+            thread = new Handler(looper.getLooper());
             MediaCodec codec = null;
             Surface surface = null;
             try {
                 CameraManager cameras = getSystemService(CameraManager.class);
-                String id = choose(cameras);
-                CameraCharacteristics about = cameras.getCameraCharacteristics(id);
-                Size size = size(about);
+                List<Lens> lenses = Lens.all(cameras);
+                lens = choose(lenses);
+                Size size = size(lens.about, wanted.detail);
                 codec = createEncoder(size);
                 surface = codec.createInputSurface();
                 codec.start();
-                open(cameras, id, about, surface, new Handler(thread.getLooper()));
-                line("{\"ready\":true}");
+                open(cameras, surface);
+                line(Json.of("ready", true, "lens", lens.id, "lenses", Lens.toJson(lenses)).toString());
                 ready = true;
                 Thread reader = new Thread(this::readAnswers, "wrappy-task");
                 reader.start();
                 writer.codec(PacketWriter.H264);
-                drain(codec, size, about.get(CameraCharacteristics.SENSOR_ORIENTATION));
+                drain(codec, size, lens.about.get(CameraCharacteristics.SENSOR_ORIENTATION));
             } catch (CameraAccessException | RuntimeException e) {
                 Log.w("WrappyLink", "The camera is not available", e);
                 error = "The camera of the phone is not available";
@@ -241,7 +363,7 @@ public final class CameraService extends Service {
                 if (surface != null) {
                     surface.release();
                 }
-                thread.quitSafely();
+                looper.quitSafely();
                 report();
             }
             if (error != null) {
@@ -258,10 +380,9 @@ public final class CameraService extends Service {
         }
 
         @SuppressLint("MissingPermission") // checked by CameraActivity
-        private void open(CameraManager cameras, String id, CameraCharacteristics about, Surface surface, Handler thread)
-                throws CameraAccessException, IOException {
+        private void open(CameraManager cameras, Surface surface) throws CameraAccessException, IOException {
             BlockingQueue<Boolean> opened = new ArrayBlockingQueue<>(4);
-            cameras.openCamera(id, new CameraDevice.StateCallback() {
+            cameras.openCamera(lens.id, new CameraDevice.StateCallback() {
                 @Override
                 public void onOpened(CameraDevice device) {
                     camera = device;
@@ -285,20 +406,16 @@ public final class CameraService extends Service {
                 }
             }, thread);
             expect(opened);
-            CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+            request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
             request.addTarget(surface);
-            request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps(about));
+            request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps(lens.about));
             camera.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
                     Collections.singletonList(new OutputConfiguration(surface)), thread::post,
                     new CameraCaptureSession.StateCallback() {
                         @Override
-                        public void onConfigured(CameraCaptureSession session) {
-                            try {
-                                session.setRepeatingRequest(request.build(), null, thread);
-                                opened.offer(true);
-                            } catch (CameraAccessException | IllegalStateException e) {
-                                opened.offer(false);
-                            }
+                        public void onConfigured(CameraCaptureSession configured) {
+                            session = configured;
+                            opened.offer(repeat());
                         }
 
                         @Override
@@ -307,6 +424,46 @@ public final class CameraService extends Service {
                         }
                     }));
             expect(opened);
+        }
+
+        // in its thread
+        private boolean repeat() {
+            Wanted now = wanted;
+            if (Build.VERSION.SDK_INT >= 30) {
+                request.set(CaptureRequest.CONTROL_ZOOM_RATIO, Math.min(now.zoom, lens.maxZoom()));
+            }
+            request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, lens.exposure(now.exposure));
+            if (lens.hasLight()) {
+                request.set(CaptureRequest.FLASH_MODE, light
+                        ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
+            }
+            try {
+                session.setRepeatingRequest(request.build(), null, thread);
+                return true;
+            } catch (CameraAccessException | RuntimeException e) {
+                return false; // closed meanwhile
+            }
+        }
+
+        void apply() {
+            Handler current = thread;
+            if (current != null) {
+                current.post(() -> {
+                    if (session != null) {
+                        repeat();
+                    }
+                });
+            }
+        }
+
+        boolean light(boolean on) {
+            Handler current = thread;
+            return current != null && lens != null && lens.hasLight() && current.post(() -> {
+                light = on;
+                if (session != null) {
+                    repeat();
+                }
+            });
         }
 
         private void expect(BlockingQueue<Boolean> opened) throws IOException {
@@ -323,6 +480,7 @@ public final class CameraService extends Service {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int rotation = -1;
             boolean skipping = false;
+            Rate rate = new Rate(bitRate(size));
             while (!closed && !stopped) {
                 int index = codec.dequeueOutputBuffer(info, 100_000);
                 if (index < 0) {
@@ -339,11 +497,14 @@ public final class CameraService extends Service {
                         if (sent.size() >= LIMIT && !skipping) {
                             skipping = true;
                         }
+                        if (rate.update(sent.size() >= LIMIT * 3 / 4, info.presentationTimeUs)) {
+                            set(codec, MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate.get());
+                        }
                         if (skipping) {
                             // the next frames need the one which is skipped: start again from a complete one
                             if (sent.size() >= LIMIT / 2 || !key) {
                                 if (sent.size() < LIMIT / 2) {
-                                    requestKeyFrame(codec);
+                                    set(codec, MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
                                 }
                                 ++skipped;
                                 continue;
@@ -351,9 +512,9 @@ public final class CameraService extends Service {
                             skipping = false;
                         }
                     }
-                    int wanted = (sensor + held) % 360;
-                    if (wanted != rotation) {
-                        rotation = wanted;
+                    int upright = Lens.rotation(sensor, held, lens.front);
+                    if (upright != rotation) {
+                        rotation = upright;
                         writer.size(size.getWidth(), size.getHeight(), rotation);
                     }
                     if (!config) {
@@ -397,23 +558,33 @@ public final class CameraService extends Service {
         }
     }
 
-    private static String choose(CameraManager cameras) throws CameraAccessException, IOException {
-        String[] ids = cameras.getCameraIdList();
-        for (String id : ids) {
-            Integer facing = cameras.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-            if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                return id; // the first one is the main one
-            }
-        }
-        if (ids.length == 0) {
+    private static Lens choose(List<Lens> lenses) throws IOException {
+        if (lenses.isEmpty()) {
             throw new IOException("This phone has no camera");
         }
-        return ids[0];
+        Lens first = null;
+        for (Lens lens : lenses) {
+            if (lens.id.equals(wanted.lens)) {
+                return lens;
+            }
+            if (first == null && !lens.front) {
+                first = lens;
+            }
+        }
+        return first == null ? lenses.get(0) : first;
     }
 
-    // the biggest one up to 1920x1080, in the shape of a webcam if possible
-    private static Size size(CameraCharacteristics about) throws IOException {
+    // the biggest one up to 1920x1080, in the shape of a webcam if possible, or the next one to show a part of it
+    private static Size size(CameraCharacteristics about, boolean detail) throws IOException {
         Size best = null;
+        if (detail && canEncode(DETAIL)) {
+            for (Size size : about.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    .getOutputSizes(SurfaceTexture.class)) {
+                if (size.equals(DETAIL)) {
+                    return size;
+                }
+            }
+        }
         for (Size size : about.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 .getOutputSizes(SurfaceTexture.class)) {
             if (size.getWidth() <= 1920 && size.getHeight() <= 1080 && (best == null || rank(size) > rank(best))) {
@@ -424,6 +595,18 @@ public final class CameraService extends Service {
             throw new IOException("The camera of the phone has no usable size");
         }
         return best;
+    }
+
+    private static boolean canEncode(Size size) {
+        for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            if (codec.isEncoder() && codec.isHardwareAccelerated()
+                    && Arrays.asList(codec.getSupportedTypes()).contains(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    && codec.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).getVideoCapabilities()
+                            .areSizeAndRateSupported(size.getWidth(), size.getHeight(), FPS)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static long rank(Size size) {
@@ -446,10 +629,11 @@ public final class CameraService extends Service {
     private static MediaCodec createEncoder(Size size) throws IOException {
         MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.getWidth(), size.getHeight());
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate(size));
         format.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
         format.setInteger(MediaFormat.KEY_PRIORITY, 0); // real time
+        format.setInteger(MediaFormat.KEY_LATENCY, 1); // do not keep the frames
         MediaCodec codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -460,9 +644,13 @@ public final class CameraService extends Service {
         }
     }
 
-    private static void requestKeyFrame(MediaCodec codec) {
+    private static int bitRate(Size size) {
+        return size.equals(DETAIL) ? 14_000_000 : 8_000_000;
+    }
+
+    private static void set(MediaCodec codec, String parameter, int value) {
         Bundle parameters = new Bundle();
-        parameters.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+        parameters.putInt(parameter, value);
         codec.setParameters(parameters);
     }
 }

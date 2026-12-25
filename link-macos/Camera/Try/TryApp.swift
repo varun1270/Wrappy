@@ -26,6 +26,7 @@ struct TryApp: App {
                 if CommandLine.arguments.contains("--install") { installer.install() }
                 if CommandLine.arguments.contains("--phone") { phone.start() }
                 if CommandLine.arguments.contains("--colors") { phone.showColors() }
+                if CommandLine.arguments.contains("--show") { preview.start() }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in phone.stop() }
         }.windowResizability(.contentSize)

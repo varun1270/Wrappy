@@ -3,7 +3,7 @@
 
 Syntax: fake_phone.py <folder> <certificate of the Mac> <secret> <port>
 """
-import hashlib, hmac, json, os, socket, ssl, struct, subprocess, sys, threading
+import hashlib, hmac, json, os, socket, ssl, struct, subprocess, sys, threading, time
 
 import demo
 
@@ -56,6 +56,8 @@ def free(parent, name):
 
 def browse(message, send):
     """The files, in a folder of this Mac."""
+    if message["type"] == "camera":
+        return send({"type": "camera-ready"})
     if message["type"] == "hotspot":
         return send({"type": "status", "battery": 72, "hotspot": message["on"], "folders": True,
                      "can": {"control": True, "files": True}})
@@ -107,18 +109,23 @@ def video(out):
         process.kill()
 
 
-def camera(stream):
+def camera(stream, request):
     """A phone held upright: the left of its sensor, in blue, is the top of the picture."""
-    size, rotation = (1280, 720), 1
+    size, rotation, count = (1280, 720), 1, 60
+    source = ["-f", "lavfi", "-i", f"color=red:s={size[0]}x{size[1]}:r=30,drawbox=w=640:h=720:color=blue:t=fill"]
+    if os.environ.get("DEMO"):
+        rotation, count = 0, 1 << 30
+        with open(f"{folder}/camera.png", "wb") as out:
+            out.write(demo.scene())
+        source = ["-loop", "1", "-framerate", "30", "-i", f"{folder}/camera.png", "-vf", f"scale={size[0]}:-1,crop={size[0]}:{size[1]}"]
     process = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", f"color=red:s={size[0]}x{size[1]}:r=30,"
-         "drawbox=w=640:h=720:color=blue:t=fill", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+        ["ffmpeg", "-v", "error", "-re", *source, "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
          "-pix_fmt", "yuv420p", "-g", "30", "-bsf:v", "h264_metadata=aud=insert", "-f", "h264", "-"], stdout=subprocess.PIPE)
-    line(stream, {"ready": True})
+    line(stream, {"ready": True, "lens": request.get("lens", "0"), "lenses": demo.LENSES})
     stream.write(struct.pack(">I", 0x68323634) + struct.pack(">III", 1 << 31 | rotation, *size))
     data, sent, mark = b"", 0, b"\0\0\0\1\x09"
     try:
-        while sent < 60 and (chunk := process.stdout.read1(1 << 16)):
+        while sent < count and (chunk := process.stdout.read1(1 << 16)):
             data += chunk
             while (end := data.find(mark, 5)) > 0:
                 unit, data = data[:end], data[end:]
@@ -132,6 +139,15 @@ def camera(stream):
         log("camera answers", len(stream.read(sent)) == sent)
     finally:
         process.kill()
+
+
+def microphone(stream):
+    """A sound which alternates between two values, 10 ms at a time."""
+    line(stream, {"ready": True})
+    while True:
+        stream.write(struct.pack("<hh", 16384, -8192) * 240)
+        stream.flush()
+        time.sleep(0.01)
 
 
 def handle(raw):
@@ -156,7 +172,7 @@ def handle(raw):
         elif kind == "main":
             line(stream, {"type": "hello", "name": "Fake phone"})
             line(stream, {"type": "status", "battery": 72, "charging": True, "can": {"control": True, "files": True},
-                          "folders": True, "hotspot": False})
+                          "folders": True, "hotspot": False, "camera": True})
             line(stream, {"type": "notification", "key": "k", "app": "Chat", "title": "Hi", "text": "There",
                           "time": 1000, "actions": [{"index": 0, "title": "Reply", "reply": True}]}) if not os.environ.get("DEMO") else None
             line(stream, {"type": "mac-volume", "value": 0.25})
@@ -211,7 +227,9 @@ def handle(raw):
         elif kind == "video":
             video(stream)
         elif kind == "camera":
-            camera(stream)
+            camera(stream, request)
+        elif kind == "microphone":
+            microphone(stream)
         elif kind == "audio":
             stream.write(struct.pack(">I", 0))
             stream.flush()

@@ -261,6 +261,104 @@ if let picture {
 }
 check(log().contains("camera answers True"), "each frame is answered")
 if case .lost? = cameraEnd {} else { check(false, "a lost camera can be tried again") }
+if let picture, let composer = WebcamPicture() {
+    // blue above red, on its side: blue is at the left
+    if let mirrored = composer.compose(picture, quarters: 3, mirrored: true),
+       let plain = composer.compose(picture, quarters: 3) {
+        check(color(plain, 700, 540) == "blue" && color(mirrored, 1220, 540) == "blue" && color(mirrored, 700, 540) == "red",
+              "the picture can be turned over, as in a mirror")
+    }
+    if let part = composer.compose(picture, quarters: 0, crop: CGRect(x: 0.45, y: 0.7, width: 0.1, height: 0.1)) {
+        check([(5, 5), (1915, 5), (5, 1075), (1915, 1075)].allSatisfy { color(part, $0.0, $0.1) == "blue" },
+              "a part of it fills the picture")
+    }
+}
+
+// the people stay in the middle
+let wide = CGSize(width: 2560, height: 1440), upright = CGSize(width: 1440, height: 2560)
+func shape(_ crop: CGRect, _ size: CGSize) -> Double { crop.width * size.width / (crop.height * size.height) }
+func face(_ x: Double, _ y: Double, _ height: Double = 0.2) -> CGRect { CGRect(x: x - 0.05, y: y - height / 2, width: 0.1, height: height) }
+check(Framing.widest(wide) == Framing.whole && abs(shape(Framing.widest(upright), upright) - 16 / 9) < 0.01, "without anyone, all is shown")
+let crops = [face(0.5, 0.6), face(0.02, 0.98), face(0.97, 0.03), face(0.5, 0.5, 0.9), face(0.3, 0.5, 0.01)]
+    .flatMap { f in [wide, upright].map { (f, $0, Framing.crop([f], $0)!) } }
+check(crops.allSatisfy { _, size, crop in
+    abs(shape(crop, size) - 16 / 9) < 0.01 && crop.minY > -1e-9 && crop.maxY < 1 + 1e-9 &&
+        // black sides only beside all of an upright picture
+        (crop.minX > -1e-9 && crop.maxX < 1 + 1e-9 || size == upright && crop.minX < 1e-9 && crop.maxX > 1 - 1e-9)
+}, "the part shown stays in the picture, in the shape of a webcam")
+let pair = Framing.crop([face(0.3, 0.5), face(0.7, 0.5)], wide)!
+check(pair.contains(face(0.3, 0.5)) && pair.contains(face(0.7, 0.5)), "two people are both shown")
+func follow(_ rate: Double) -> (Framing, CGRect) {
+    var framing = Framing(), rect = CGRect.zero
+    for step in 0...Int(rate * 3) {
+        let time = Double(step) / rate
+        framing.see([face(0.3, 0.6)], wide, at: time)
+        rect = framing.rect(wide, at: time)
+    }
+    return (framing, rect)
+}
+var (framing, slow) = follow(30)
+check(abs(slow.midX - Framing.crop([face(0.3, 0.6)], wide)!.midX) < 0.01 && abs(slow.midX - follow(10).1.midX) < 0.01,
+      "it follows them, at the same speed for any number of frames")
+let still = framing.rect(wide, at: 3.03)
+framing.see([face(0.31, 0.6)], wide, at: 3.03)
+check(abs(framing.rect(wide, at: 3.06).midX - still.midX) < 0.002, "a small movement does not move the picture")
+framing.see([], wide, at: 4)
+for step in 0..<200 { framing.see([], wide, at: 7 + Double(step) / 30); _ = framing.rect(wide, at: 7 + Double(step) / 30) }
+check(framing.rect(wide, at: 14).width > 0.99, "all is shown again when they have left")
+
+func watch(_ faces: (Double) -> [CGRect]) -> (rect: CGRect, fastest: Double) {
+    var framing = Framing(), rect = Framing.whole, fastest = 0.0
+    for step in 0..<240 {
+        let time = Double(step) / 30
+        if step % 4 == 0 { framing.see(faces(time), wide, at: time) }
+        let next = framing.rect(wide, at: time)
+        if step > 90 { fastest = max(fastest, abs(next.midX - rect.midX)) }
+        rect = next
+    }
+    return (rect, fastest)
+}
+let alone = watch { _ in [face(0.4, 0.6, 0.22)] }
+let crowd = watch { [face(0.4, 0.6, 0.22)] + (Int($0 * 2) % 2 == 0 ? [face(0.85, 0.75, 0.07)] : []) }
+check(abs(alone.rect.midX - crowd.rect.midX) < 0.01 && crowd.fastest < 0.001, "somebody far behind does not move the picture")
+let passing = watch { [face(0.4, 0.6, 0.22)] + ((4...4.5).contains($0) ? [face(0.9, 0.6, 0.22)] : []) }
+check(passing.fastest < 0.001, "neither does somebody who passes")
+check(watch { Int($0 * 2) % 4 == 3 ? [] : [face(0.6, 0.6)] }.fastest < 0.001, "nor a face which is lost for a moment")
+
+func reach(_ faces: (Double) -> CGRect) -> CGRect { // 1.2 seconds after the move at 4
+    var framing = Framing(), rect = Framing.whole
+    for step in 0...156 {
+        let time = Double(step) / 30
+        if step % 4 == 0 { framing.see([faces(time)], wide, at: time) }
+        rect = framing.rect(wide, at: time)
+    }
+    return rect
+}
+let jumped = reach { face($0 < 4 ? 0.35 : 0.65, 0.6) }
+check(abs(jumped.midX - 0.65) < jumped.width * 0.08, "somebody who changes the seat is soon in the middle again")
+let walked = reach { face(0.3 + max(0, $0 - 4) * 0.2, 0.6) }
+check(abs(walked.midX - 0.54) < walked.width * 0.08, "and so is somebody who walks")
+
+let held = CGSize(width: 1440, height: 2560), close = CGRect(x: 0.2, y: 0.45, width: 0.5, height: 0.22)
+let nearby = Framing.crop([close], held)!
+check(nearby.height > 0.45 && abs(nearby.midX - close.midX) < 0.01 && nearby.maxY - close.maxY > nearby.height * 0.15 && nearby.minY < close.minY, "somebody very near is in the middle, with the hair and the chin")
+
+// the sound, between two clocks
+let buffer = SoundBuffer()
+func heard(_ size: Int) -> [Float] {
+    var out = [Float](repeating: 9, count: size)
+    buffer.read(&out, size)
+    return out
+}
+buffer.write([Float](repeating: 0.5, count: 100))
+check(heard(50).allSatisfy { $0 == 0 }, "the sound waits for some more")
+buffer.write([Float](repeating: 0.5, count: SoundBuffer.start))
+check(heard(480).allSatisfy { $0 == 0.5 }, "then it is played")
+buffer.write([Float](repeating: 0.25, count: SoundBuffer.limit))
+check(buffer.waiting == SoundBuffer.start, "what is too late is skipped")
+_ = heard(SoundBuffer.start)
+check(heard(480).allSatisfy { $0 == 0 }, "a sound which is missing is silent")
+check(CameraInstall.microphoneCommand("/a b/it's.driver").contains(#"'/a b/it'\''s.driver'"#), "the names are safe for the shell")
 
 // messages and files
 // the network of this Mac is not changed: only what macOS would answer
@@ -404,6 +502,68 @@ wait(5) { phone.connected }
 phone.forgetHotspot()
 check(!FileManager.default.fileExists(atPath: password.path), "the password is deleted with the phone")
 phone.onMessage = { _ in }
+
+// the phone as a webcam, without what macOS has
+final class Apps { // which use it
+    private let lock = NSLock()
+    private var values: (camera: Bool?, microphone: Bool, pictures: Int, sound: [Float]) = (false, false, 0, [])
+    var camera: Bool? { get { lock.withLock { values.camera } } set { lock.withLock { values.camera = newValue } } }
+    var microphone: Bool { get { lock.withLock { values.microphone } } set { lock.withLock { values.microphone = newValue } } }
+    var pictures: Int { lock.withLock { values.pictures } }
+    var sound: [Float] { lock.withLock { values.sound } }
+    func show() { lock.withLock { values.pictures += 1 } }
+    func hear(_ sound: [Float]) { lock.withLock { values.sound = sound } }
+}
+let apps = Apps()
+let caller = Phone(phone.saved, identity: identity, folder: folder, hotspot: Hotspot(network), bluetooth: NoBluetooth(),
+                   camera: .init(cameraUsed: { apps.camera }, microphoneUsed: { apps.microphone },
+                                 showPicture: { { _ in apps.show() } }, playSound: { { apps.hear($0) } },
+                                 findCable: { _, _, _, found in DispatchQueue.main.async { found(nil) } }))
+func times(_ text: String) -> Int { log().components(separatedBy: text).count - 1 }
+let camera = caller.camera, unused = times(#""open": "camera""#)
+caller.connect([])
+wait(5) { caller.connected && caller.hasCamera }
+camera.start()
+check(camera.state == .asking, "the phone is asked for its camera")
+wait(5) { camera.state == .ready }
+wait(2.5)
+check(camera.state == .ready && times(#""open": "camera""#) == unused, "its camera stays off while no app uses it")
+apps.camera = true
+wait(6) { camera.state == .live(usb: false) && apps.pictures > 5 }
+check(camera.state == .live(usb: false) && apps.pictures > 5, "an app turns it on")
+check(camera.lenses.map(\.name) == ["Back", "Front", "Back, wide"] && camera.lens == "0", "with its lenses")
+for step in 1...20 { camera.settings.zoom = 1 + Double(step) / 10 }
+wait(3) { log().contains(#""zoom":3"#) }
+check(log().contains(#""zoom":3"#) && times("camera-set") < 5 && caller.saved.camera?.zoom == 3,
+      "the zoom is changed without asking for each step, and remembered")
+camera.settings.lens = "1"
+wait(6) { camera.lens == "1" && camera.state == .live(usb: false) }
+check(camera.lens == "1" && log().contains(#""lens": "1""#), "the lens is changed during a call")
+// the simulated camera ends after two seconds
+let lost = times(#""open": "camera""#), seen = apps.pictures
+wait(10) { times(#""open": "camera""#) > lost && apps.pictures > seen + 65 }
+check(times(#""open": "camera""#) > lost && apps.pictures > seen + 65, "a lost camera comes back by itself")
+camera.settings.microphone = true
+wait(2)
+check(!camera.listening && !log().contains(#""open": "microphone""#), "the microphone stays off while no app listens")
+apps.microphone = true
+wait(5) { apps.sound.count == 480 }
+check(camera.listening && apps.sound.prefix(2) == [0.5, -0.25], "an app hears the phone")
+apps.microphone = false
+apps.camera = false
+wait(9) { camera.state == .ready && !camera.listening }
+check(camera.state == .ready && !camera.listening, "both are off after the call")
+caller.disconnect()
+let asks = times(#""type":"camera""#) + times(#""type": "camera""#)
+caller.connect([])
+wait(5) { times(#""type":"camera""#) + times(#""type": "camera""#) > asks }
+check(times(#""type":"camera""#) + times(#""type": "camera""#) > asks && camera.isOn, "it is asked again after a lost connection")
+let stops = times("camera-stop")
+camera.stop()
+wait(3) { times("camera-stop") > stops }
+check(camera.state == .off && times("camera-stop") > stops, "the user can stop it")
+caller.disconnect()
+check((try? JSONDecoder().decode(CameraSettings.self, from: Data("{}".utf8))) == CameraSettings(), "old settings can be read")
 
 // a chosen folder of the phone, whose storage is this one
 let disk = FileManager.default

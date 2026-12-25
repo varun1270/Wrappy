@@ -47,6 +47,9 @@ for _ in 0..<80 where paired == nil {
 }
 guard let paired else { print("not paired"); server.terminate(); exit(1) }
 model.cancelPairing()
+var used = false
+PhoneCamera.System.standard = .init(cameraUsed: { used }, microphoneUsed: { false }, showPicture: { nil }, playSound: { nil },
+                                    findCable: { _, _, _, found in DispatchQueue.main.async { found(nil) } })
 model.add(paired)
 model.phone!.downloads = folder.appendingPathComponent("downloads")
 save("disconnected")
@@ -58,6 +61,18 @@ for page in Page.allCases {
     model.page = page
     save("\(page)")
 }
+// the webcam, as if an app of this Mac used it
+let camera = model.phone!.camera
+used = true
+model.page = .home
+wait(0.3)
+model.page = .camera
+camera.start()
+save("camera-asking", after: 0.1)
+wait(12) { camera.state == .live(usb: false) }
+save("camera-live", after: 2)
+print("the webcam is shown:", camera.state == .live(usb: false))
+camera.stop()
 // the same calls as AppKit, without moving the pointer of the user
 final class Drag: NSObject, NSDraggingInfo {
     let draggingPasteboard = NSPasteboard(name: .init("wrappy-screens")), draggingDestinationWindow: NSWindow? = window

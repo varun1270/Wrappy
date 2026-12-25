@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import Network
 import os
@@ -51,6 +52,7 @@ final class Phone: ObservableObject, Identifiable {
         var address: String?
         var displayText: String?
         var hotspot: String? // its name
+        var camera: CameraSettings?
     }
 
     @Published private(set) var saved: Saved
@@ -70,6 +72,7 @@ final class Phone: ObservableObject, Identifiable {
     var ringing: Bool { status["ringing"] as? Bool ?? false }
     var media: JSON { status["media"] as? JSON ?? [:] }
     var hasPen: Bool { status["pen"] as? Bool ?? false }
+    var hasCamera: Bool { status["camera"] as? Bool ?? false }
     var hasHotspot: Bool { status["hotspot"] != nil }
     func can(_ what: String) -> Bool { (status["can"] as? JSON)?[what] as? Bool ?? false }
 
@@ -84,6 +87,8 @@ final class Phone: ObservableObject, Identifiable {
     var onMessage: (String) -> Void = { _ in }
     var onReceived: (URL) -> Void = { _ in }
 
+    let camera: PhoneCamera
+    private var cameraChanges: AnyCancellable?
     private let identity: MacIdentity
     private var main: Connection?
     private var connecting = false
@@ -111,12 +116,25 @@ final class Phone: ObservableObject, Identifiable {
         .appendingPathComponent("Wrappy")
 
     init(_ saved: Saved, identity: MacIdentity, folder: URL, hotspot: Hotspot = Hotspot(),
-         bluetooth: Bluetooth = Bluetooth()) {
+         bluetooth: Bluetooth = Bluetooth(), camera: PhoneCamera.System = .standard) {
         self.saved = saved
         self.identity = identity
         self.folder = folder
         self.hotspot = hotspot
         self.bluetooth = bluetooth
+        self.camera = PhoneCamera(saved.camera ?? .init(), phone: saved.fingerprint, identity: identity, system: camera)
+        self.camera.send = { [weak self] in self?.send($0) }
+        self.camera.place = { [weak self] in
+            guard let self, self.connected, let endpoint = self.endpoint else { return nil }
+            return (endpoint, self.displayPort)
+        }
+        self.camera.onLightOff = { [weak self] in if self?.torch == true { self?.torch = false } }
+        self.camera.onMessage = { [weak self] in self?.onMessage($0) }
+        self.camera.onSettings = { [weak self] in
+            self?.saved.camera = $0
+            self?.onChange()
+        }
+        cameraChanges = self.camera.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     // MARK: Connection
@@ -169,6 +187,7 @@ final class Phone: ObservableObject, Identifiable {
                 } else if !self.displayPaused {
                     self.resumeDisplay()
                 }
+                self.camera.phoneConnected()
             }
             self.handle(message)
             self.receive(connection)
@@ -255,6 +274,8 @@ final class Phone: ObservableObject, Identifiable {
             openDisplay()
         case "display-end":
             endDisplay(nil)
+        case "camera-ready", "camera-end":
+            camera.handle(message["type"] as! String)
         case "message":
             waitingForConsent = false
             consentRequest = nil

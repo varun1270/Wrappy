@@ -20,9 +20,12 @@ struct Signature {
         (self.id, self.team, self.flags, self.category) = (id, team, flags, category)
     }
 
-    /// Wrappy Link, or the test app, signed by the same team as this extension.
+    /// The app which installs this camera, signed by the same team, or Wrappy Link, which may be signed by another one:
+    /// only a paid team can sign a camera.
     var isOurs: Bool {
-        guard let mine = Signature(of: getpid()), !team.isEmpty, team == mine.team else { return false }
+        guard let mine = Signature(of: getpid()), !team.isEmpty else { return false }
+        let other = Bundle.main.object(forInfoDictionaryKey: "WrappyLinkTeam") as? String
+        guard team == mine.team || (id == "com.wrappy.link" && team == other) else { return false }
         return flags & 1 == 1 && flags & 2 == 0 // CS_VALID, and not CS_ADHOC
             && [3, 6].contains(category) // checked by Apple's certificates: development, or Developer ID
             && ["com.wrappy.link", "com.wrappy.link.cameratest"].contains(id)

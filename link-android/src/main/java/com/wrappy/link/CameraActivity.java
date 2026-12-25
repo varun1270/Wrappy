@@ -20,19 +20,25 @@ public final class CameraActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        boolean silent = !CameraService.wantsMicrophone() || granted(Manifest.permission.RECORD_AUDIO);
+        if (granted(Manifest.permission.CAMERA) && (silent || asking)) { // it works without the microphone
             startForegroundService(new Intent(this, CameraService.class));
             finish();
         } else if (!asking) {
             asking = true;
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
+            requestPermissions(silent ? new String[]{Manifest.permission.CAMERA}
+                    : new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 1);
         }
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         // empty if the question was interrupted: onResume() is called in all the cases
-        if (results.length > 0 && results[0] != PackageManager.PERMISSION_GRANTED) {
+        if (results.length > 0 && !granted(Manifest.permission.CAMERA)) {
             LinkService.send(Json.of("type", "message", "text", "The camera is not allowed on the phone"));
             finish();
         }

@@ -3,7 +3,7 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case home = "Today", notifications = "Notifications", photos = "Photos", files = "Files", apps = "Apps",
-         settings = "Settings"
+         camera = "Camera", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -12,6 +12,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .photos: return "photo.on.rectangle"
         case .files: return "folder"
         case .apps: return "square.grid.2x2"
+        case .camera: return "web.camera"
         case .settings: return "gearshape"
         }
     }
@@ -30,7 +31,7 @@ struct MainView: View {
                 Leaves(open: false).ignoresSafeArea()
             }
         }
-        .frame(minWidth: 960, minHeight: 660)
+        .frame(minWidth: 1020, minHeight: 660)
         .foregroundStyle(Theme.ink)
         .preferredColorScheme(.light)
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil },
@@ -158,6 +159,7 @@ struct PhoneView: View {
             case .photos: PhotosView(phone: phone).panel()
             case .files: FilesView(phone: phone).panel()
             case .apps: AppsView(phone: phone).panel()
+            case .camera: CameraView(phone: phone, camera: phone.camera).panel()
             case .settings: SettingsView(model: model, phone: phone).panel()
             }
         }
@@ -913,15 +915,18 @@ struct SettingsView: View {
             Button("Forget", role: .destructive) { model.forget(phone.id) }
         } message: { Text("It will have to be paired again. Also forget this Mac on the phone.") }
     }
+}
 
-    private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+/// What the pages with settings are made of.
+extension View {
+    func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Heading(text: title)
             VStack(spacing: 0) { content() }.padding(.vertical, 6).group()
         }
     }
 
-    private func row(_ title: String, _ detail: String, @ViewBuilder _ end: () -> some View) -> some View {
+    func row(_ title: String, _ detail: String, @ViewBuilder _ end: () -> some View) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 14, weight: .medium))
@@ -932,7 +937,7 @@ struct SettingsView: View {
         }.padding(.horizontal, 16).padding(.vertical, 9)
     }
 
-    private func toggle(_ title: String, _ detail: String, _ value: Binding<Bool>) -> some View {
+    func toggle(_ title: String, _ detail: String, _ value: Binding<Bool>) -> some View {
         row(title, detail) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch) }
     }
 }
@@ -1077,6 +1082,11 @@ struct MenuView: View {
                 Picker("Text on its display", selection: Binding(get: { phone.displayText },
                                                                  set: { phone.displayText = $0 })) {
                     ForEach(DisplayText.allCases, id: \.self) { Text($0.title) }
+                }
+                if phone.hasCamera {
+                    Button(phone.camera.isOn ? "Stop using it as a webcam" : "Use it as a webcam") {
+                        phone.camera.isOn ? phone.camera.stop() : phone.camera.start()
+                    }
                 }
                 Button("Send files...") { model.chooseFiles(for: phone) }
                 Button(phone.ringing ? "Stop ringing" : "Make the phone ring") {

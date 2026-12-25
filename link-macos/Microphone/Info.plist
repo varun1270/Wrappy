@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.wrappy.microphone</string>
+<key>CFBundleName</key><string>Wrappy Microphone</string>
+<key>CFBundleExecutable</key><string>WrappyMicrophone</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>CFPlugInFactories</key><dict><key>5A8E2C31-7B0D-4F64-9C1E-D2B64A37F085</key><string>WrappyMicrophone_Create</string></dict>
+<key>CFPlugInTypes</key><dict><key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key><array><string>5A8E2C31-7B0D-4F64-9C1E-D2B64A37F085</string></array></dict>
+</dict></plist>

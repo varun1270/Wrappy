@@ -113,6 +113,18 @@ public final class LinkService extends Service {
         tellListeners();
     }
 
+    static boolean isConnected(String mac) {
+        LinkService service = active;
+        if (service != null) {
+            for (Main main : service.mains.keySet()) {
+                if (main.mac.equals(mac)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static void tellListeners() {
         new Handler(Looper.getMainLooper()).post(() -> {
             for (Runnable listener : listeners) {
@@ -450,7 +462,10 @@ public final class LinkService extends Service {
                 break;
             case "camera":
                 socket.setSoTimeout(8000); // the Mac answers to each frame
-                camera(mac, in, out);
+                camera(mac, request, in, out);
+                break;
+            case "microphone":
+                microphone(mac, out);
                 break;
             case "get":
                 socket.setSoTimeout(0);
@@ -617,15 +632,30 @@ public final class LinkService extends Service {
         }
     }
 
-    private void camera(String mac, InputStream in, OutputStream out) throws IOException {
+    private void camera(String mac, JSONObject request, InputStream in, OutputStream out) throws IOException {
         CameraService camera = CameraService.get();
         if (camera == null || !CameraService.isFor(mac)) {
             writeLine(out, Json.of("error", "The camera of the phone is not shared", "gone", true));
             return;
         }
+        CameraService.set(request);
         setFast(true);
         try {
             camera.play(in, out);
+        } finally {
+            setFast(false);
+        }
+    }
+
+    private void microphone(String mac, OutputStream out) throws IOException {
+        CameraService camera = CameraService.get();
+        if (camera == null || !CameraService.isFor(mac)) {
+            writeLine(out, Json.of("error", "The microphone of the phone is not shared", "gone", true));
+            return;
+        }
+        setFast(true);
+        try {
+            camera.listen(out);
         } finally {
             setFast(false);
         }
@@ -869,7 +899,9 @@ public final class LinkService extends Service {
                     changed();
                     break;
                 case "torch":
-                    phone.torch(message.getBoolean("on"));
+                    if (!CameraService.light(message.getBoolean("on"))) {
+                        phone.torch(message.getBoolean("on"));
+                    }
                     break;
                 case "hotspot":
                     boolean on = message.getBoolean("on");
@@ -932,8 +964,8 @@ public final class LinkService extends Service {
                     }
                     break;
                 case "camera":
-                    CameraService.use(mac);
-                    if (CameraService.get() != null) {
+                    CameraService.use(mac, message);
+                    if (CameraService.isReady()) {
                         send(Json.of("type", "camera-ready"));
                     } else if (!phone.start(new Intent(LinkService.this, CameraActivity.class),
                             "Tap to use this phone as a webcam")) {
@@ -941,6 +973,11 @@ public final class LinkService extends Service {
                     } else if (ControlService.get() == null || !phone.canOpenWindows()) {
                         send(Json.of("type", "message", "text",
                                 "Tap the notification of Wrappy Link on your phone to use its camera."));
+                    }
+                    break;
+                case "camera-set":
+                    if (CameraService.isFor(mac)) {
+                        CameraService.set(message);
                     }
                     break;
                 case "camera-stop":

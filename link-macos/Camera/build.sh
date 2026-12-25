@@ -5,19 +5,21 @@
 #
 # The team must be a paid one: the others can not sign a system extension. Xcode creates what is missing in its
 # account. The app must then be in /Applications. Without a team, it is only compiled.
+#
+# WRAPPY_LINK_TEAM is the team which signs Wrappy Link, if it is another one: the camera only accepts its pictures.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 OUT="$ROOT/build/camera"
 mkdir -p "$OUT/Try.xcodeproj"
 # macOS only replaces an installed camera by one with another version
-python3 -I - "$ROOT" "$(date +%s)" > "$OUT/Try.xcodeproj/project.pbxproj" <<'PY'
+python3 -I - "$ROOT" "$(date +%s)" "${WRAPPY_LINK_TEAM:-}" > "$OUT/Try.xcodeproj/project.pbxproj" <<'PY'
 import sys
 
-root, version = sys.argv[1:]
+root, version, link_team = sys.argv[1:]
 camera, sources = f"{root}/link-macos/Camera", f"{root}/link-macos/Sources"
 FILES = {
     "app": [f"{camera}/Try/{n}.swift" for n in ("TryApp", "Installer", "PhoneCamera")]
-           + [f"{sources}/{n}.swift" for n in ("Identity", "Connection", "Cable", "Webcam")],
+           + [f"{sources}/{n}.swift" for n in ("Identity", "Connection", "Cable", "Webcam", "Framing")],
     "extension": [f"{camera}/Extension/{n}.swift" for n in ("main", "IdlePicture", "Signature")],
     "resources": [f"{root}/app/data/wrappy.png"],
 }
@@ -72,6 +74,7 @@ settings("app", PRODUCT_NAME="Wrappy Camera Test", PRODUCT_BUNDLE_IDENTIFIER="co
          INFOPLIST_KEY_NSLocalNetworkUsageDescription="Connects to the phone you paired, on your local network.")
 settings("extension", PRODUCT_NAME="$(PRODUCT_BUNDLE_IDENTIFIER)", SKIP_INSTALL="YES",
          PRODUCT_BUNDLE_IDENTIFIER="com.wrappy.link.cameratest.camera", INFOPLIST_FILE=f"{camera}/Extension/Info.plist",
+         WRAPPY_LINK_TEAM=link_team,
          CODE_SIGN_ENTITLEMENTS=f"{camera}/Extension/Extension.entitlements")
 add("proxy", "PBXContainerItemProxy", containerPortal=ref("project"), proxyType="1",
     remoteGlobalIDString=ref("extension"), remoteInfo="Camera")

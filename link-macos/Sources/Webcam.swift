@@ -7,8 +7,8 @@ import VideoToolbox
 
 /// The picture of the camera of a phone, during one connection.
 ///
-/// The connection starts with {"open": "camera"}. The phone answers {"ready": true}, or an error, and "gone" if its
-/// camera is not shared. Then it sends the video in the format of Wrappy (see PacketWriter.java), with the clockwise
+/// The connection starts with {"open": "camera"} and its settings. The phone answers {"ready": true} and its lenses, or
+/// an error, and "gone" if its camera is not shared. Then it sends the video in the format of Wrappy (see PacketWriter.java), with the clockwise
 /// rotation to apply in each session. The Mac answers one byte for each frame, so that the phone skips some when the
 /// network is late.
 final class Webcam {
@@ -22,32 +22,45 @@ final class Webcam {
     private let connection: Connection
     private var decoder: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
-    private var composer = WebcamPicture()
+    private let composer = WebcamPicture()
     private var rotation = 0
     private var heard = 0.0
     private var stopped = false
     private var shown = false
     private(set) var frames = 0
+    private let request: JSON
+    private let faces = FaceFinder()
+    private let lock = NSLock()
+    private var look = (mirrored: false, framed: false)
 
     /// Called on a queue of its own.
     var onFrame: (CVPixelBuffer) -> Void = { _ in }
     /// Called on the main queue.
+    var onLenses: ([Lens], String) -> Void = { _, _ in }
     var onStart: () -> Void = {}
     var onEnd: (End) -> Void = { _ in }
 
-    init(open: (DispatchQueue) -> Connection) { connection = open(queue) }
+    init(_ settings: JSON = [:], open: (DispatchQueue) -> Connection) {
+        request = settings.merging(["open": "camera"]) { $1 }
+        connection = open(queue)
+    }
+
+    /// Turn it as in a mirror, and follow the people.
+    func set(mirrored: Bool, framed: Bool) { lock.withLock { look = (mirrored, framed) } }
 
     func start() {
         connection.start { error in
             if let error { return self.end(.lost(error.localizedDescription)) }
-            self.connection.send(["open": "camera"])
+            self.connection.send(self.request)
             self.heard = CACurrentMediaTime()
             self.watch()
-            self.connection.readLine(max: 1 << 12) { answer in
+            self.connection.readLine(max: 1 << 14) { answer in
                 if answer?["gone"] as? Bool == true { return self.end(.gone) }
                 guard answer?["ready"] as? Bool == true else {
                     return self.end(.lost(answer?["error"] as? String ?? "The camera of the phone did not start"))
                 }
+                let lenses = (answer?["lenses"] as? [JSON] ?? []).compactMap(Lens.init), lens = answer?["lens"] as? String ?? ""
+                DispatchQueue.main.async { self.onLenses(lenses, lens) }
                 self.connection.read(exactly: 4) { codec in
                     guard codec == Data([0x68, 0x32, 0x36, 0x34]) else { return self.end(.lost("Unknown video")) }
                     self.readPacket()
@@ -155,7 +168,7 @@ final class Webcam {
         guard let sample else { return }
         // without the asynchronous flag, the handler is called before it returns
         VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
-            guard status == noErr, let image, let picture = self.composer?.compose(image, quarters: self.rotation) else { return }
+            guard status == noErr, let image, let picture = self.compose(image) else { return }
             self.frames += 1
             self.onFrame(picture)
             if !self.shown {
@@ -163,6 +176,18 @@ final class Webcam {
                 DispatchQueue.main.async { self.onStart() }
             }
         }
+    }
+
+    private func compose(_ image: CVPixelBuffer) -> CVPixelBuffer? {
+        let look = lock.withLock { self.look }
+        var crop: CGRect?
+        if look.framed {
+            let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+            crop = faces.rect(image, WebcamPicture.orientation(rotation),
+                              rotation % 2 == 0 ? CGSize(width: width, height: height) : CGSize(width: height, height: width),
+                              at: CACurrentMediaTime())
+        }
+        return composer?.compose(image, quarters: rotation, mirrored: look.mirrored, crop: crop)
     }
 
     /// The units between the start codes of a video from Android.
@@ -190,6 +215,21 @@ private extension Data {
     func big(_ offset: Int) -> UInt32 { dropFirst(offset).prefix(4).reduce(0) { $0 << 8 | UInt32($1) } }
 }
 
+/// A camera of the phone.
+struct Lens: Identifiable, Equatable {
+    let id, name: String
+    let zoom: Double // the biggest
+    let light: Bool
+
+    init?(_ json: JSON) {
+        guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
+        self.id = id
+        self.name = String(name.prefix(30))
+        zoom = max(1, json["zoom"] as? Double ?? 1)
+        light = json["light"] as? Bool ?? false
+    }
+}
+
 /// Turn the picture upright, in the shape and the format which the camera of the Mac expects.
 final class WebcamPicture {
     static let width = 1920, height = 1080
@@ -213,17 +253,25 @@ final class WebcamPicture {
         self.pool = pool
     }
 
-    /// Rotate it clockwise by quarters of a turn. A picture which is not wide has black sides.
-    func compose(_ image: CVPixelBuffer, quarters: Int) -> CVPixelBuffer? {
+    /// The one which rotates clockwise by quarters of a turn.
+    static func orientation(_ quarters: Int) -> CGImagePropertyOrientation { [.up, .right, .down, .left][quarters & 3] }
+
+    /// Rotate it clockwise by quarters of a turn, then keep a part of it (see Framing). What is not wide has black sides.
+    func compose(_ image: CVPixelBuffer, quarters: Int, mirrored: Bool = false, crop: CGRect? = nil) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
         guard let buffer else { return nil }
-        let turned = CIImage(cvPixelBuffer: image).oriented([.up, .right, .down, .left][quarters & 3])
+        let turned = CIImage(cvPixelBuffer: image).oriented(Self.orientation(quarters)), size = turned.extent
+        var part = size
+        if let crop {
+            part = CGRect(x: size.minX + crop.minX * size.width, y: size.minY + crop.minY * size.height,
+                          width: crop.width * size.width, height: crop.height * size.height)
+        }
         let frame = CGRect(x: 0, y: 0, width: Self.width, height: Self.height)
-        let scale = min(frame.width / turned.extent.width, frame.height / turned.extent.height)
-        let fitted = turned.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let placed = fitted.transformed(by: CGAffineTransform(translationX: (frame.width - fitted.extent.width) / 2 - fitted.extent.minX,
-                                                              y: (frame.height - fitted.extent.height) / 2 - fitted.extent.minY))
+        let scale = min(frame.width / part.width, frame.height / part.height), across = mirrored ? -scale : scale
+        // the middle of the part in the middle of the frame
+        let placed = turned.cropped(to: part).transformed(by: CGAffineTransform(a: across, b: 0, c: 0, d: scale,
+            tx: frame.midX - across * part.midX, ty: frame.midY - scale * part.midY))
         context.render(placed.composited(over: CIImage(color: .black).cropped(to: frame)), to: buffer, bounds: frame,
                        colorSpace: space)
         return buffer
@@ -278,6 +326,13 @@ final class WebcamOutput {
         guard let sample else { return }
         let reference = Unmanaged.passRetained(sample)
         if CMSimpleQueueEnqueue(queue, element: reference.toOpaque()) != noErr { reference.release() }
+    }
+
+    /// Whether an app shows it, or nil if it is not installed, or too old to tell.
+    static var isUsed: Bool? {
+        guard let device = list(CMIOObjectID(kCMIOObjectSystemObject), kCMIOHardwarePropertyDevices)
+            .first(where: { text($0, kCMIODevicePropertyDeviceUID) == camera }) else { return nil }
+        return text(device, 0x75736564).map { $0 == "1" } // "used", see the extension
     }
 
     private static func address(_ property: Int) -> CMIOObjectPropertyAddress {

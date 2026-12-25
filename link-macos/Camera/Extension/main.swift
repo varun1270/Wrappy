@@ -27,6 +27,8 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
     private var timer: DispatchSourceTimer?
     private var last = 0.0 // time of the last picture of the phone
     private var sent = (phone: 0, idle: 0)
+    /// Whether an app shows the camera.
+    var onUse: (Bool) -> Void = { _ in }
 
     init?(id: UUID) {
         guard let format = createFormat(), let idle = IdlePicture.create() else { return nil }
@@ -58,7 +60,7 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now(), repeating: 1 / Double(rate))
             timer.setEventHandler { [weak self] in
-                guard let self, CMClockGetTime(CMClockGetHostTimeClock()).seconds - self.last > 1 else { return }
+                guard let self, CMClockGetTime(CMClockGetHostTimeClock()).seconds - self.last > 2.5 else { return } // longer than a change of lens
                 self.sent.idle += 1
                 self.send(self.idle)
             }
@@ -66,6 +68,7 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
             self.timer = timer
         }
         log.notice("started")
+        onUse(true)
     }
 
     func stopStream() throws {
@@ -75,6 +78,7 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
             return self.sent
         }
         log.notice("stopped after \(sent.phone) frames of the phone, \(sent.idle) idle")
+        onUse(false)
     }
 
     /// A picture of the phone.
@@ -179,6 +183,10 @@ final class CameraDevice: NSObject, CMIOExtensionDeviceSource {
     private(set) var device: CMIOExtensionDevice!
     private let stream: CameraStream
     private let phone: PhoneStream
+    private let lock = NSLock()
+    private var used = false
+    /// Read by Wrappy Link, which only turns on the camera of the phone for an app.
+    private static let used = CMIOExtensionProperty(rawValue: "4cc_used_glob_0000")
 
     // the apps remember the camera by these identifiers: never change them
     init?(_: Void = ()) {
@@ -191,6 +199,11 @@ final class CameraDevice: NSObject, CMIOExtensionDeviceSource {
         device = CMIOExtensionDevice(localizedName: "Wrappy Camera",
                                      deviceID: UUID(uuidString: "B1C6F6D4-3D0E-4B59-8E55-7A4C1D9E2F10")!,
                                      legacyDeviceID: nil, source: self)
+        stream.onUse = { [weak self] used in
+            guard let self else { return }
+            self.lock.withLock { self.used = used }
+            self.device.notifyPropertiesChanged([Self.used: CMIOExtensionPropertyState(value: (used ? "1" : "0") as NSString as AnyObject)])
+        }
     }
 
     func addStreams() throws {
@@ -198,12 +211,16 @@ final class CameraDevice: NSObject, CMIOExtensionDeviceSource {
         try device.addStream(phone.stream)
     }
 
-    var availableProperties: Set<CMIOExtensionProperty> { [.deviceTransportType, .deviceModel] }
+    var availableProperties: Set<CMIOExtensionProperty> { [.deviceTransportType, .deviceModel, Self.used] }
 
     func deviceProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionDeviceProperties {
         let result = CMIOExtensionDeviceProperties(dictionary: [:])
         if properties.contains(.deviceTransportType) { result.transportType = 0x76697274 } // "virt"
         if properties.contains(.deviceModel) { result.model = "Wrappy Camera" }
+        if properties.contains(Self.used) {
+            let value = lock.withLock { used } ? "1" : "0"
+            result.setPropertyState(CMIOExtensionPropertyState(value: value as NSString as AnyObject), forProperty: Self.used)
+        }
         return result
     }
 

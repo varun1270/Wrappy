@@ -39,9 +39,19 @@ APPS = ["Calculator", "Calendar", "Camera", "Chat", "Clock", "Contacts", "Files"
         "Notes", "Phone", "Photos", "Podcasts", "Recorder", "Settings", "Shop", "Translate", "Weather"]
 
 
+LENSES = [{"id": "0", "name": "Back", "front": False, "zoom": 8.0, "light": True},
+          {"id": "1", "name": "Front", "front": True, "zoom": 4.0, "light": False},
+          {"id": "2", "name": "Back, wide", "front": False, "zoom": 2.0, "light": False}]
+
+
+def scene():
+    """What the camera sees."""
+    return base64.b64decode(picture(3, 480))
+
+
 def status(can=True):
     return {"type": "status", "battery": 72, "charging": False, "hotspot": False, "free": 40_890_000_000, "total": 115_180_000_000,
-            "folders": True, "pen": True, "can": {k: can or k == "control" for k in ("control", "notifications", "files", "photos", "sound")},
+            "folders": True, "pen": True, "camera": True, "can": {k: can or k == "control" for k in ("control", "notifications", "files", "photos", "sound")},
             "media": {"title": "Morning Walk", "artist": "The Quiet Hours", "playing": True}}
 
 
@@ -62,6 +72,8 @@ def greet(send):
 def answer(message, send):
     if message["type"] == "ping":
         return send(status())
+    if message["type"] == "camera":
+        return send({"type": "camera-ready"})
     if message["type"] != "request":
         return
     reply = {"type": "answer", "id": message["id"]}

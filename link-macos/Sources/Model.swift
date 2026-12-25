@@ -172,6 +172,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         phones.removeAll { $0.id == id }
         observers[id] = nil
         phone.stopExtending()
+        phone.camera.stop()
         phone.forgetHotspot()
         phone.disconnect()
         save()

@@ -5,6 +5,8 @@
 #
 # Set WRAPPY_SIGN to the certificate to use (see "security find-identity -v -p codesigning"):
 # without it, macOS asks again for its permissions after each build.
+#
+# The app installs the webcam if Camera/build.sh was run before, with an Apple team.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 WRAPPY=${1:-$ROOT/build/app/wrappy}
@@ -23,6 +25,14 @@ swiftc -swift-version 5 -target "$(uname -m)-apple-macos15.0" -parse-as-library 
 install -m 755 "$WRAPPY" "$APP/Contents/MacOS/wrappy"
 cp "$ROOT/app/data/wrappy.png" "$ROOT/app/data/disconnected.png" "$ROOT/LICENSE" \
     "$ROOT"/link-macos/Resources/*.webp "$APP/Contents/Resources/"
+
+WRAPPY_SIGN="${WRAPPY_SIGN:--}" "$ROOT/link-macos/Microphone/build.sh" "$APP/Contents/Resources" >/dev/null
+CAMERA="$ROOT/build/camera/work/Build/Products/Release/Wrappy Camera Test.app"
+if codesign --verify --strict "$CAMERA" 2>/dev/null; then
+    ditto "$CAMERA" "$APP/Contents/Resources/Wrappy Camera Test.app"
+else
+    echo "Without the webcam: it is not built, or not signed" >&2
+fi
 
 ICONSET=$(mktemp -d)/link.iconset
 mkdir "$ICONSET"
@@ -47,6 +57,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 <key>LSFileQuarantineEnabled</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Wrappy Link connects to the phone you paired, on your local network.</string>
+<key>NSCameraUsageDescription</key><string>macOS requires it to give the picture of your phone to Wrappy Camera. Wrappy Link does not use the camera of this Mac.</string>
+<key>NSMicrophoneUsageDescription</key><string>macOS requires it to give the sound of your phone to Wrappy Microphone. Wrappy Link does not use the microphone of this Mac.</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Wrappy Link asks your phone for its hotspot when they are not on the same Wi-Fi.</string>
 <key>NSLocationUsageDescription</key><string>macOS requires it to join the hotspot of your phone. Wrappy Link does not use your location.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>macOS requires it to join the hotspot of your phone. Wrappy Link does not use your location.</string>
