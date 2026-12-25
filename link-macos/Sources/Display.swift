@@ -60,11 +60,13 @@ final class Monitor {
         let id: CGDirectDisplayID
         let width: Int, height: Int // in points
         let pixels: Int // of the width
+        let changed: Bool
     }
 
     private let name: String
     private let serial: UInt32
     private var display: OpaquePointer?
+    private var size = (width: 0, height: 0) // in points
     var text: DisplayText
 
     /// The serial number must always be the same for a phone, for macOS to remember its position.
@@ -85,16 +87,21 @@ final class Monitor {
         guard let display else { return nil }
         let (points, lines) = text.points(width, height)
         let retina = points < width
-        guard link_display_set_size(display, UInt32(points), UInt32(lines), 60, retina) else {
+        // the same size again would move the windows, and lose a size chosen in the settings of macOS
+        let changed = size != (points, lines)
+        guard !changed || link_display_set_size(display, UInt32(points), UInt32(lines), 60, retina) else {
             remove()
             return nil
         }
-        return Mode(id: link_display_get_id(display), width: points, height: lines, pixels: retina ? points * 2 : points)
+        size = (points, lines)
+        return Mode(id: link_display_get_id(display), width: points, height: lines,
+                    pixels: retina ? points * 2 : points, changed: changed)
     }
 
     func remove() {
         link_display_destroy(display)
         display = nil
+        size = (0, 0)
     }
 }
 
@@ -232,7 +239,7 @@ final class Display: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // the monitor and its mode are known only after a moment
     private func capture(_ mode: Monitor.Mode, _ version: Int, attempts: Int) {
-        let ready = Self.use(mode)
+        let ready = !mode.changed || Self.use(mode)
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
             self.queue.async {
                 guard !self.stopped, version == self.version else { return }

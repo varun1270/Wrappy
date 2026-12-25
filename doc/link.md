@@ -49,7 +49,7 @@ selected by a click with Cmd or Shift. Nothing is ever replaced: the new one is 
 files of the phone are neither shown nor copied to the Mac, and the links of the Mac are not sent.
 
 The display is sent through the USB cable if it is connected and the USB debugging is already allowed
-(adb must be installed on the Mac): it is much steadier than the Wi-Fi. The connection is the same,
+(adb must be installed on the Mac): it is much steadier than the Wi-Fi, and used as soon as it is connected. The connection is the same,
 encrypted and only with the paired phone. On a Xiaomi phone, allow _Open new windows while running in
 the background_ in its _Other permissions_, otherwise a notification must be tapped each time. macOS has
 no documented way to add a monitor, so a new version of macOS could prevent it.

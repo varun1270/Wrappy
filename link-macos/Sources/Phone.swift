@@ -390,12 +390,31 @@ final class Phone: ObservableObject, Identifiable {
         if let message { onMessage(message) }
     }
 
+    private var displayPort: UInt16 {
+        if let address = saved.address, case .hostPort(_, let known)? = parseAddress(address) { return known.rawValue }
+        return 47150
+    }
+
+    // the cable was connected while the Wi-Fi is used: change to it
+    private func waitForCable(_ display: Display) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak display] in
+            guard let self, let display, self.display === display else { return }
+            Cable.find(port: self.displayPort, identity: self.identity, expecting: self.id) { [weak self, weak display] cable in
+                guard let self, let display, self.display === display else {
+                    cable?.close()
+                    return
+                }
+                guard let cable else { return self.waitForCable(display) }
+                cable.close() // it is found again, once this connection has ended
+                display.stop()
+            }
+        }
+    }
+
     private func openDisplay() {
         guard extending, !displayPaused, display == nil, !openingDisplay, let endpoint else { return }
         openingDisplay = true
-        var port: UInt16 = 47150
-        if let address = saved.address, case .hostPort(_, let known)? = parseAddress(address) { port = known.rawValue }
-        Cable.find(port: port, identity: identity, expecting: id) { [weak self] cable in
+        Cable.find(port: displayPort, identity: identity, expecting: id) { [weak self] cable in
             self?.openingDisplay = false
             guard let self, self.extending, !self.displayPaused, self.display == nil else {
                 cable?.close()
@@ -419,6 +438,7 @@ final class Phone: ObservableObject, Identifiable {
             guard let self, let display, self.display === display else { return }
             self.displayShown = true
             self.displayLost = nil
+            if cable == nil { self.waitForCable(display) }
         }
         display.onEnd = { [weak self, weak display] reason in
             if let delay = display?.delay, !delay.frames.isEmpty {
@@ -432,7 +452,7 @@ final class Phone: ObservableObject, Identifiable {
             guard let self, let display, self.display === display else { return }
             self.display = nil
             switch reason {
-            case .stopped: self.openDisplay() // paused, and already resumed
+            case .stopped: self.openDisplay() // unless it is paused
             case .gone: self.endDisplay(nil)
             case .lost(let error): self.retryDisplay(error)
             case .failed(let error): self.endDisplay(error)
