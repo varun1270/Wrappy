@@ -1,6 +1,7 @@
 # The glass leaves of the logo: python3 leaves.py <folder> [2]   (needs numpy, the one of Blender has it)
 #
-# With 2, only the leaves, twice as large: for the Mac.
+# With 2, only the leaves, twice as large: for the Mac, where they are seen from close, so their edges are smoother.
+# Then: cwebp -lossless leaf_0.png -o link-macos/Resources/leaf_0.webp
 #
 # Each leaf has the shape of LeavesView.leaf(), a round rim and a slightly curved face. It is lit by a large window
 # at the top left and by a narrow one at the right. Its shadow is in the same picture.
@@ -16,15 +17,22 @@ SIZE = 1260 * TIMES
 UNIT = 980 * TIMES  # pixels for 1; the tip is at TIP
 TIP = (126 * TIMES, 1134 * TIMES)
 ANGLES = (-17, -1, 14)
+# each pixel is the average of these places around it: the lines of the rim are thinner than a pixel
+PLACES = [(x, y) for x in (-0.8, 0, 0.8) for y in (-0.8, 0, 0.8)] if TIMES > 1 else [(0, 0)]
 
 
 def bezier(*p):
-    t = np.linspace(0, 1, 70)[:, None]
+    t = np.linspace(0, 1, 70 * TIMES)[:, None]
     p = [np.array(q, float) for q in p]
     return ((1 - t) ** 3 * p[0] + 3 * (1 - t) ** 2 * t * p[1] + 3 * (1 - t) * t ** 2 * p[2] + t ** 3 * p[3])[:-1]
 
 
 def outline():
+    if TIMES > 1:
+        # the same shape, but it bends as much on both sides of the point at the top left, which was a corner
+        return np.concatenate([bezier((0, 0), (-0.02, 0.40), (0.0162, 0.8259), (0.22, 0.90)),
+                               bezier((0.22, 0.90), (0.404, 0.967), (0.76, 0.76), (0.97, 1.02)),
+                               bezier((0.97, 1.02), (1.03, 0.42), (0.52, 0.10), (0, 0))])
     return np.concatenate([bezier((0, 0), (-0.02, 0.40), (0.06, 0.84), (0.22, 0.90)),
                            bezier((0.22, 0.90), (0.44, 0.98), (0.76, 0.76), (0.97, 1.02)),
                            bezier((0.97, 1.02), (1.03, 0.42), (0.52, 0.10), (0, 0))])
@@ -64,24 +72,31 @@ def blur(a, radius):
     return a
 
 
-@functools.cache
-def grid():
-    px, py = np.meshgrid(np.arange(SIZE) + 0.5, np.arange(SIZE) + 0.5)
+@functools.lru_cache(maxsize=1)
+def grid(place):
+    px, py = np.meshgrid(np.arange(SIZE) + 0.5 + place[0], np.arange(SIZE) + 0.5 + place[1])
     x, y = (px - TIP[0]) / UNIT, (TIP[1] - py) / UNIT
     return x, y, distance(x, y)
 
 
-def leaf(index):
-    x, y, d = grid()
-    cover = np.clip(d * UNIT + 0.5, 0, 1)
+def leaf(index, place):
+    x, y, d = grid(place)
+    cover = np.clip(d * UNIT / TIMES + 0.5, 0, 1)
     along = (x + y) / 2  # from the tip of the bottom to the one of the top
     across = (x - y) / 1.414
 
     # the height of the face, then the one of the rim
     height = 0.10 * np.sin(4.2 * along + 0.4 + 0.5 * index) - 0.42 * (across + 0.05) ** 2 + 0.16 * across * along
     rim = np.clip(d / 0.026, 0, 1)
-    height = height + 0.023 * np.sqrt(np.clip(1 - (1 - rim) ** 2, 0, 1))
-    gy, gx = np.gradient(height, 1 / UNIT)
+    if TIMES > 1:
+        # the slope of the rim is computed, because measured across the outline it makes a dotted line
+        round_ = 1 - np.clip(d / 0.026, 0.03, 1)
+        slope = 0.023 / 0.026 * round_ / np.sqrt(1 - round_ ** 2)
+        (gy, gx), (dy, dx) = np.gradient(height, 1 / UNIT), np.gradient(d, 1 / UNIT)
+        gy, gx = gy + slope * dy, gx + slope * dx
+    else:
+        height = height + 0.023 * np.sqrt(np.clip(1 - (1 - rim) ** 2, 0, 1))
+        gy, gx = np.gradient(height, 1 / UNIT)
     normal = np.stack([-gx, gy, np.ones_like(gx)], -1)
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
     # what is reflected, seen from the front
@@ -111,8 +126,16 @@ def leaf(index):
     shadow = blur(shadow, 18 * TIMES) * 0.75
     shade = np.array((0.03, 0.10, 0.45))
     out = alpha + shadow * (1 - alpha)
-    rgb = (color * alpha[..., None] + shade * (shadow * (1 - alpha))[..., None]) / np.maximum(out, 1e-4)[..., None]
-    return np.concatenate([rgb, out[..., None]], -1)
+    return np.concatenate([color * alpha[..., None] + shade * (shadow * (1 - alpha))[..., None], out[..., None]], -1)
+
+
+def render():
+    images = [0, 0, 0]
+    for place in PLACES:
+        images = [image + leaf(i, place) / len(PLACES) for i, image in enumerate(images)]
+    for image in images:
+        image[..., :3] /= np.maximum(image[..., 3:], 1e-4)
+    return images
 
 
 def write(path, pixels):
@@ -141,7 +164,7 @@ def turned(image, degrees, w, h, tip, scale):
 
 
 folder = sys.argv[1]
-leaves = [leaf(i) for i in range(3)]
+leaves = render()
 for i, image in enumerate(leaves):
     write(f"{folder}/leaf_{i}.png", image)
 if TIMES > 1:

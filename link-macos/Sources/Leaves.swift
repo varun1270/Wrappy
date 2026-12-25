@@ -62,16 +62,19 @@ struct Leaves: NSViewRepresentable {
 final class LeavesView: NSView {
     private struct Sheet {
         let layer = CALayer()
-        let angle, folded, sway, seconds, depth: CGFloat
+        /// Each one turns in its own space: in the same one, they would cut each other where they cross.
+        let space = CALayer()
+        let angle, folded, sway, depth: CGFloat
     }
 
     private let still: Bool
     private var open: Bool?
-    private let back = CAGradientLayer(), light = CAGradientLayer(), scene = CALayer()
+    private let back = CAGradientLayer(), light = CAGradientLayer()
+    /// From the back to the front.
     private let sheets = [
-        Sheet(angle: -14, folded: -3, sway: 1.5, seconds: 11, depth: 8),
-        Sheet(angle: 6, folded: 4, sway: 1.9, seconds: 13, depth: 16),
-        Sheet(angle: 26, folded: 11, sway: 2.3, seconds: 9, depth: 26),
+        Sheet(angle: -14, folded: -3, sway: 1.5, depth: 8),
+        Sheet(angle: 6, folded: 4, sway: 1.9, depth: 16),
+        Sheet(angle: 26, folded: 11, sway: 2.3, depth: 26),
     ]
 
     init(still: Bool) {
@@ -87,15 +90,16 @@ final class LeavesView: NSView {
         light.endPoint = CGPoint(x: 1, y: 1)
         var far = CATransform3DIdentity
         far.m34 = -1 / 1600
-        scene.sublayerTransform = far
+        back.addSublayer(light)
         for (index, sheet) in sheets.enumerated() {
             sheet.layer.anchorPoint = Glass.tip
             sheet.layer.contentsGravity = .resize
             sheet.layer.minificationFilter = .trilinear
             if index < Glass.pictures.count { sheet.layer.contents = Glass.pictures[index] }
-            scene.addSublayer(sheet.layer)
+            sheet.space.sublayerTransform = far
+            sheet.space.addSublayer(sheet.layer)
+            back.addSublayer(sheet.space)
         }
-        [light, scene].forEach(back.addSublayer)
         back.isGeometryFlipped = true
         layer?.addSublayer(back)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
@@ -110,10 +114,10 @@ final class LeavesView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         back.frame = bounds
-        scene.frame = bounds
         light.frame = CGRect(x: bounds.width * 0.25, y: -bounds.height * 0.5, width: bounds.width, height: bounds.height * 1.4)
         let size = max(bounds.height * 1.1, bounds.width * 0.72)
         for sheet in sheets {
+            sheet.space.frame = bounds
             sheet.layer.bounds = CGRect(x: 0, y: 0, width: size * Glass.side, height: size * Glass.side)
             sheet.layer.position = CGPoint(x: -0.03 * bounds.width, y: 1.05 * bounds.height)
         }
@@ -144,7 +148,7 @@ final class LeavesView: NSView {
 
     // MARK: their own movements
 
-    private func forever(_ layer: CALayer, _ path: String, _ degrees: CGFloat, _ seconds: CGFloat) {
+    private func forever(_ layer: CALayer, _ path: String, _ degrees: CGFloat, _ seconds: Double, late: Double) {
         let animation = CABasicAnimation(keyPath: path)
         animation.fromValue = -degrees * .pi / 180
         animation.toValue = degrees * .pi / 180
@@ -152,6 +156,7 @@ final class LeavesView: NSView {
         animation.duration = seconds
         animation.autoreverses = true
         animation.repeatCount = .infinity
+        animation.timeOffset = seconds * (2 - late) // both ways last twice as long
         animation.isRemovedOnCompletion = false
         animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         layer.add(animation, forKey: "sway " + path)
@@ -181,10 +186,12 @@ final class LeavesView: NSView {
             turn.fillMode = .backwards
             sheet.layer.add(turn, forKey: "turn")
             if first {
-                forever(sheet.layer, "transform.rotation.z", sheet.sway, sheet.seconds)
+                // the same movement for all, one after the other, so that they stay apart
+                let late = Double(index) * 0.22
+                forever(sheet.layer, "transform.rotation.z", sheet.sway, 11, late: late)
                 // they turn toward us and away, which bends their outline
-                forever(sheet.layer, "transform.rotation.y", 5 + sheet.sway, sheet.seconds * 0.78)
-                forever(sheet.layer, "transform.rotation.x", 4, sheet.seconds * 1.21)
+                forever(sheet.layer, "transform.rotation.y", 5 + sheet.sway, 8.6, late: late)
+                forever(sheet.layer, "transform.rotation.x", 4, 13.3, late: late)
             }
         }
     }
