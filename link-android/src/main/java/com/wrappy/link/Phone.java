@@ -88,6 +88,7 @@ final class Phone {
                 "free", storage.getAvailableBytes(), "total", storage.getTotalBytes(),
                 "ringing", ringing != null, "media", media(),
                 "pen", hasPen(),
+                "camera", context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
                 "folders", true, // it knows "folder" in put, and the requests "move" and "folder"
                 "can", Json.of("control", ControlService.get() != null,
                         "notifications", NotificationsService.get() != null,

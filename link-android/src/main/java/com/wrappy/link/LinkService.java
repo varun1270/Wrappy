@@ -299,7 +299,7 @@ public final class LinkService extends Service {
         if (wifiLock == null) {
             wifiLock = getSystemService(WifiManager.class)
                     .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "wrappy:mirror");
-            wifiLock.setReferenceCounted(false);
+            wifiLock.setReferenceCounted(true); // the screen and the camera can be sent together
         }
         if (fast) {
             wifiLock.acquire();
@@ -441,6 +441,10 @@ public final class LinkService extends Service {
             case "display":
                 socket.setSoTimeout(8000); // the Mac sends something every 2 seconds
                 display(mac, in, out);
+                break;
+            case "camera":
+                socket.setSoTimeout(8000); // the Mac answers to each frame
+                camera(mac, in, out);
                 break;
             case "get":
                 socket.setSoTimeout(0);
@@ -604,6 +608,20 @@ public final class LinkService extends Service {
         } finally {
             setFast(false);
             showing.set(false);
+        }
+    }
+
+    private void camera(String mac, InputStream in, OutputStream out) throws IOException {
+        CameraService camera = CameraService.get();
+        if (camera == null || !CameraService.isFor(mac)) {
+            writeLine(out, Json.of("error", "The camera of the phone is not shared", "gone", true));
+            return;
+        }
+        setFast(true);
+        try {
+            camera.play(in, out);
+        } finally {
+            setFast(false);
         }
     }
 
@@ -901,6 +919,23 @@ public final class LinkService extends Service {
                     } else if (ControlService.get() == null || !phone.canOpenWindows()) {
                         send(Json.of("type", "message", "text",
                                 "Tap the notification of Wrappy Link on your phone to use it as a display."));
+                    }
+                    break;
+                case "camera":
+                    CameraService.use(mac);
+                    if (CameraService.get() != null) {
+                        send(Json.of("type", "camera-ready"));
+                    } else if (!phone.start(new Intent(LinkService.this, CameraActivity.class),
+                            "Tap to use this phone as a webcam")) {
+                        send(Json.of("type", "message", "text", "The phone could not open its camera."));
+                    } else if (ControlService.get() == null || !phone.canOpenWindows()) {
+                        send(Json.of("type", "message", "text",
+                                "Tap the notification of Wrappy Link on your phone to use its camera."));
+                    }
+                    break;
+                case "camera-stop":
+                    if (CameraService.isFor(mac)) {
+                        stopService(new Intent(LinkService.this, CameraService.class));
                     }
                     break;
                 case "display-stop":

@@ -7,6 +7,7 @@ import SwiftUI
 struct TryApp: App {
     @StateObject private var installer = CameraInstaller(identifier: Bundle.main.bundleIdentifier! + ".camera")
     @StateObject private var preview = Preview()
+    @StateObject private var phone = PhoneCamera()
 
     var body: some Scene {
         Window("Wrappy Camera Test", id: "main") {
@@ -16,11 +17,17 @@ struct TryApp: App {
                 Text(text).multilineTextAlignment(.center).textSelection(.enabled)
                 HStack {
                     Button("Install the camera") { installer.install() }
+                    Button("Use the phone") { phone.start() }
                     Button("Show it here") { preview.start() }
-                    Button("Remove the camera") { preview.stop(); installer.remove() }
+                    Button("Remove the camera") { phone.stop(); preview.stop(); installer.remove() }
                 }
             }.padding(24)
-            .onAppear { if CommandLine.arguments.contains("--install") { installer.install() } }
+            .onAppear {
+                if CommandLine.arguments.contains("--install") { installer.install() }
+                if CommandLine.arguments.contains("--phone") { phone.start() }
+                if CommandLine.arguments.contains("--colors") { phone.showColors() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in phone.stop() }
         }.windowResizability(.contentSize)
         .onChange(of: installer.state) { _, state in
             Logger(subsystem: "com.wrappy.link", category: "camera").notice("\(String(describing: state), privacy: .public)")
@@ -29,6 +36,7 @@ struct TryApp: App {
 
     private var text: String {
         if let error = preview.error { return error }
+        if let state = phone.state { return state }
         return switch installer.state {
         case .idle: "Not asked yet"
         case .asking: "Asking macOS…"

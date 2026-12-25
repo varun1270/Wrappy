@@ -28,7 +28,12 @@ final class PacketWriter {
 
     /** To be called before the first video packet, and when the size changes. */
     void size(int width, int height) throws IOException {
-        out.writeInt(SESSION);
+        size(width, height, 0);
+    }
+
+    /** With the clockwise rotation to apply, in degrees, which only the camera uses. */
+    void size(int width, int height, int rotation) throws IOException {
+        out.writeInt(SESSION | rotation / 90);
         out.writeInt(width);
         out.writeInt(height);
         out.flush();
