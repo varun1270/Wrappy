@@ -136,6 +136,7 @@ final class StatusBarController: NSObject, NSWindowDelegate {
     private let statusItem: NSStatusItem
     private let state = PopoverState()
     private var panel: GlassPanel?
+    private var glassHost: NSView?
     private var hosting: NSHostingController<StatusBarPopoverView>?
     private var cancellable: AnyCancellable?
     private var pulseTimer: Timer?
@@ -144,6 +145,9 @@ final class StatusBarController: NSObject, NSWindowDelegate {
     private var globalMonitor: Any?
     private var localKeyMonitor: Any?
     private var closing = false
+    private var isRepositioning = false
+    private var measuredHeight: CGFloat = 0
+    private var hasPositioned = false
 
     private lazy var contextMenu: NSMenu = {
         let menu = NSMenu()
@@ -191,26 +195,58 @@ final class StatusBarController: NSObject, NSWindowDelegate {
         if let panel { return panel }
         let root = StatusBarPopoverView(model: model, state: state, close: { [weak self] in
             self?.closePanel()
-        }, onHeightChange: { [weak self] in
-            self?.repositionPanel(animated: true)
+        }, onHeightChange: { [weak self] height in
+            guard height > 40 else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let changed = abs(self.measuredHeight - height) > 0.5
+                self.measuredHeight = height
+                guard changed, let panel = self.panel, !self.closing else { return }
+                let animate = panel.isVisible && self.hasPositioned
+                self.repositionPanel(animated: animate)
+            }
         })
         let host = NSHostingController(rootView: root)
-        host.sizingOptions = [.preferredContentSize]
+        // Drive sizing explicitly from SwiftUI's reported height instead of preferredContentSize to avoid layout feedback loops.
+        host.sizingOptions = []
         hosting = host
 
+        let initialSize = NSSize(width: 296, height: 460)
+        let container: NSView
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: initialSize))
+            glass.style = .regular
+            glass.cornerRadius = 22
+            glass.contentView = host.view
+            container = glass
+        } else {
+            let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: initialSize))
+            effect.material = .popover
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = 22
+            effect.layer?.masksToBounds = true
+            host.view.frame = effect.bounds
+            host.view.autoresizingMask = [.width, .height]
+            effect.addSubview(host.view)
+            container = effect
+        }
+        glassHost = container
+
         let panel = GlassPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 340),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.hidesOnDeactivate = false
-        panel.contentViewController = host
+        panel.contentView = container
         panel.delegate = self
         self.panel = panel
         return panel
@@ -282,44 +318,58 @@ final class StatusBarController: NSObject, NSWindowDelegate {
         state.isOpen = true
         button.highlight(true)
 
+        // Position asynchronously after mouse-down tracking returns; never force display inside sendAction.
         repositionPanel(animated: false)
         panel.alphaValue = 1
         panel.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.closing else { return }
+            self.repositionPanel(animated: false)
+            self.hasPositioned = true
+        }
         installMonitors()
     }
 
     private func repositionPanel(animated: Bool) {
-        guard let panel, let host = hosting, let button = statusItem.button,
+        guard !isRepositioning,
+              let panel, let button = statusItem.button,
               let buttonWindow = button.window else { return }
-        host.view.layoutSubtreeIfNeeded()
-        let size = host.view.fittingSize
-        guard size.width > 0, size.height > 0 else { return }
+        isRepositioning = true
+        defer { isRepositioning = false }
 
+        let width: CGFloat = 296
+        let height: CGFloat = measuredHeight > 40 ? ceil(measuredHeight) : panel.frame.height
         let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screenFrame = buttonWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
 
-        // Anchor slightly right-aligned to the menu bar icon with shadow breathing room, clamped to screen.
-        var x = buttonRect.midX - size.width / 2
+        var x = buttonRect.midX - width / 2
         if screenFrame.width > 0 {
-            x = min(max(screenFrame.minX - 6, x), screenFrame.maxX - size.width + 6)
+            x = min(max(screenFrame.minX + 8, x), screenFrame.maxX - width - 8)
         }
-        let y = buttonRect.minY - size.height + 6
-        let frame = NSRect(x: round(x), y: round(y), width: size.width, height: size.height)
+        let y = buttonRect.minY - height - 6
+        let frame = NSRect(x: round(x), y: round(y), width: width, height: height)
+
+        let current = panel.frame
+        guard abs(current.minX - frame.minX) > 0.5
+                || abs(current.minY - frame.minY) > 0.5
+                || abs(current.width - frame.width) > 0.5
+                || abs(current.height - frame.height) > 0.5 else { return }
 
         if animated && panel.isVisible {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
+                ctx.duration = 0.2
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(frame, display: true)
+                panel.animator().setFrame(frame, display: false)
             }
         } else {
-            panel.setFrame(frame, display: true)
+            panel.setFrame(frame, display: false)
         }
     }
 
     func closePanel() {
         guard let panel, panel.isVisible, !closing else { return }
         closing = true
+        hasPositioned = false
         state.isOpen = false
         statusItem.button?.highlight(false)
         removeMonitors()
@@ -382,7 +432,7 @@ struct StatusBarPopoverView: View {
     @ObservedObject var model: Model
     @ObservedObject var state: PopoverState
     var close: () -> Void
-    var onHeightChange: () -> Void = {}
+    var onHeightChange: (CGFloat) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
@@ -397,34 +447,28 @@ struct StatusBarPopoverView: View {
     }
 
     var body: some View {
-        ZStack {
-            panelBody
-                .padding(.horizontal, 13)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
-                .frame(width: 296)
-                .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    GeometryReader { geo in
-                        Color.clear.onChange(of: geo.size.height) { onHeightChange() }
-                    }
+        panelBody
+            .padding(.horizontal, 13)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .frame(width: 296)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { onHeightChange(geo.size.height) }
+                        .onChange(of: geo.size.height) { _, newHeight in onHeightChange(newHeight) }
                 }
-                .liquidGlassShell(shape: panelShape, scheme: scheme)
-                .onDrop(of: [.fileURL], isTargeted: $dropping) { handleDrop($0) }
-                .overlay {
-                    if dropping, let phone = model.phone, phone.connected {
-                        dropOverlay(for: phone.saved.name)
-                    }
+            }
+            .onDrop(of: [.fileURL], isTargeted: $dropping) { handleDrop($0) }
+            .overlay {
+                if dropping, let phone = model.phone, phone.connected {
+                    dropOverlay(for: phone.saved.name)
                 }
-        }
-        // Outer transparent margin so real Liquid Glass shadow never clips against the borderless panel frame.
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 18)
-        .scaleEffect(still || state.isOpen ? 1 : 0.96, anchor: .top)
-        .opacity(still || state.isOpen ? 1 : 0)
-        .animation(still ? .none : .spring(duration: 0.26, bounce: 0.16), value: state.isOpen)
-        .animation(still ? .none : .smooth(duration: 0.18), value: dropping)
+            }
+            .opacity(still || state.isOpen ? 1 : 0)
+            .animation(still ? .none : .smooth(duration: 0.18), value: state.isOpen)
+            .animation(still ? .none : .smooth(duration: 0.18), value: dropping)
     }
 
     @ViewBuilder private var panelBody: some View {
@@ -874,16 +918,10 @@ private struct PhonePopoverContent: View {
         return list
     }
 
-    @ViewBuilder private var quickControlsRow: some View {
+    private var quickControlsRow: some View {
         let items = circleControls
         let diameter: CGFloat = items.count >= 5 ? 42 : 46
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: 12) {
-                controlsHStack(items: items, diameter: diameter)
-            }
-        } else {
-            controlsHStack(items: items, diameter: diameter)
-        }
+        return controlsHStack(items: items, diameter: diameter)
     }
 
     private func controlsHStack(items: [CircleControl], diameter: CGFloat) -> some View {
@@ -1028,40 +1066,14 @@ private struct UnpairedContent: View {
     }
 }
 
-// MARK: - Real Liquid Glass Modifiers (macOS 26+) with Material Fallback (macOS 15)
+// MARK: - Translucent Inner Well (Outer Liquid Glass is hosted by AppKit NSGlassEffectView)
 
 private extension View {
-    @ViewBuilder func liquidGlassShell<S: InsettableShape>(shape: S, scheme: ColorScheme) -> some View {
-        let rim = LinearGradient(
-            colors: scheme == .dark
-                ? [.white.opacity(0.32), .white.opacity(0.08), .white.opacity(0.18)]
-                : [.white.opacity(0.95), .white.opacity(0.42), .white.opacity(0.75)],
-            startPoint: .topLeading, endPoint: .bottomTrailing
-        )
-        if #available(macOS 26, *) {
-            self
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: 0.65).allowsHitTesting(false))
-                .shadow(color: .black.opacity(scheme == .dark ? 0.36 : 0.16), radius: 16, y: 8)
-        } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(rim, lineWidth: 0.75))
-                .shadow(color: .black.opacity(scheme == .dark ? 0.38 : 0.16), radius: 16, y: 8)
-        }
-    }
-
-    @ViewBuilder func liquidGlassInset(cornerRadius: CGFloat, scheme: ColorScheme) -> some View {
+    func liquidGlassInset(cornerRadius: CGFloat, scheme: ColorScheme) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26, *) {
-            self
-                .background(Color.primary.opacity(scheme == .dark ? 0.06 : 0.045), in: shape)
-                .glassEffect(.clear, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.10 : 0.55), lineWidth: 0.5).allowsHitTesting(false))
-        } else {
-            self
-                .background(Color.primary.opacity(scheme == .dark ? 0.07 : 0.05), in: shape)
-        }
+        return self
+            .background(Color.primary.opacity(scheme == .dark ? 0.08 : 0.055), in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.11 : 0.55), lineWidth: 0.5).allowsHitTesting(false))
     }
 }
 
@@ -1185,7 +1197,9 @@ private struct GlassCircleToggle: View {
     }
 
     @ViewBuilder private var glyphDisc: some View {
-        let base = ZStack {
+        let rim = Color.white.opacity(scheme == .dark ? (active ? 0.32 : 0.15) : (active ? 0.52 : 0.68))
+        let fill: Color = active ? activeFill.opacity(0.94) : Color.primary.opacity(over && enabled ? 0.15 : 0.085)
+        ZStack {
             if spinning {
                 ProgressView()
                     .controlSize(.small)
@@ -1200,24 +1214,8 @@ private struct GlassCircleToggle: View {
             }
         }
         .frame(width: diameter, height: diameter)
-
-        if #available(macOS 26, *) {
-            let rim = Color.white.opacity(scheme == .dark ? (active ? 0.32 : 0.15) : (active ? 0.52 : 0.72))
-            if active {
-                // Place tint behind .clear glass so Liquid Glass keeps true color even in a nonactivating panel.
-                base
-                    .background(activeFill.opacity(0.92), in: Circle())
-                    .glassEffect(.clear.interactive(), in: Circle())
-                    .overlay(Circle().strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
-            } else {
-                base
-                    .background(Color.primary.opacity(over && enabled ? 0.11 : 0.055), in: Circle())
-                    .glassEffect(.clear.interactive(), in: Circle())
-                    .overlay(Circle().strokeBorder(rim, lineWidth: 0.5).allowsHitTesting(false))
-            }
-        } else {
-            base.background(active ? activeFill : Color.primary.opacity(over && enabled ? 0.16 : 0.09), in: Circle())
-        }
+        .background(fill, in: Circle())
+        .overlay(Circle().strokeBorder(rim, lineWidth: 0.55).allowsHitTesting(false))
     }
 }
 
@@ -1238,38 +1236,28 @@ private struct GlassCapsuleButtonStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var still
 
         var body: some View {
-            let content = configuration.label
+            let rim = LinearGradient(
+                colors: scheme == .dark
+                    ? [.white.opacity(enabled ? 0.34 : 0.12), .white.opacity(0.08)]
+                    : [.white.opacity(enabled ? 0.55 : 0.60), .white.opacity(0.18)],
+                startPoint: .top, endPoint: .bottom
+            )
+            let fill: Color = {
+                guard let tint, enabled else { return Color.primary.opacity(scheme == .dark ? 0.09 : 0.065) }
+                return tint.opacity(0.92)
+            }()
+            configuration.label
+                .background(fill, in: Capsule())
+                .overlay {
+                    if enabled {
+                        Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.14 : over ? 0.06 : 0))
+                    }
+                }
+                .overlay(Capsule().strokeBorder(rim, lineWidth: 0.55).allowsHitTesting(false))
                 .contentShape(Capsule())
                 .scaleEffect(still || !enabled ? 1 : configuration.isPressed ? 0.98 : 1)
                 .animation(still ? .none : .spring(duration: 0.22, bounce: 0.2), value: configuration.isPressed)
                 .onHover { over = $0 }
-
-            if #available(macOS 26, *) {
-                let rim = LinearGradient(
-                    colors: scheme == .dark
-                        ? [.white.opacity(enabled ? 0.36 : 0.12), .white.opacity(0.08)]
-                        : [.white.opacity(enabled ? 0.58 : 0.65), .white.opacity(0.18)],
-                    startPoint: .top, endPoint: .bottom
-                )
-                if let tint, enabled {
-                    content
-                        .background(tint.opacity(0.90), in: Capsule())
-                        .overlay { Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.12 : over ? 0.06 : 0)) }
-                        .glassEffect(.clear.interactive(), in: Capsule())
-                        .overlay(Capsule().strokeBorder(rim, lineWidth: 0.6).allowsHitTesting(false))
-                } else {
-                    content
-                        .background(Color.primary.opacity(scheme == .dark ? 0.08 : 0.06), in: Capsule())
-                        .glassEffect(.clear, in: Capsule())
-                        .overlay(Capsule().strokeBorder(rim, lineWidth: 0.5).allowsHitTesting(false))
-                }
-            } else {
-                content
-                    .background(tint ?? Color.primary.opacity(0.08), in: Capsule())
-                    .overlay {
-                        Capsule().fill(Color.white.opacity(configuration.isPressed && enabled ? 0.14 : over && enabled ? 0.07 : 0))
-                    }
-            }
         }
     }
 }
