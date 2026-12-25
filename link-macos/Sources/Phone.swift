@@ -633,20 +633,3 @@ final class Phone: ObservableObject, Identifiable {
         receive(PhoneItem(name: name, request: request))
     }
 }
-
-/// "host", "host:port" or "[IPv6]:port".
-func parseAddress(_ text: String) -> NWEndpoint? {
-    let text = text.trimmingCharacters(in: .whitespaces)
-    var host = text, port = "47150"
-    if text.hasPrefix("["), let end = text.firstIndex(of: "]") {
-        host = String(text[text.index(after: text.startIndex)..<end])
-        let rest = text[text.index(after: end)...]
-        if rest.hasPrefix(":") { port = String(rest.dropFirst()) }
-    } else if text.filter({ $0 == ":" }).count == 1 {
-        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
-        host = String(parts[0])
-        port = String(parts[1])
-    }
-    guard !host.isEmpty, !host.contains(" "), let number = UInt16(port), number != 0 else { return nil }
-    return .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: number)!)
-}

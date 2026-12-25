@@ -7,7 +7,7 @@
 <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 <key>CFBundlePackageType</key><string>SYSX</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSSystemExtensionUsageDescription</key><string>Shows the camera of your phone to the apps of this Mac.</string>
 <key>CMIOExtension</key><dict>

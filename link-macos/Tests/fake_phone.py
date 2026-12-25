@@ -107,6 +107,33 @@ def video(out):
         process.kill()
 
 
+def camera(stream):
+    """A phone held upright: the left of its sensor, in blue, is the top of the picture."""
+    size, rotation = (1280, 720), 1
+    process = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", f"color=red:s={size[0]}x{size[1]}:r=30,"
+         "drawbox=w=640:h=720:color=blue:t=fill", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+         "-pix_fmt", "yuv420p", "-g", "30", "-bsf:v", "h264_metadata=aud=insert", "-f", "h264", "-"], stdout=subprocess.PIPE)
+    line(stream, {"ready": True})
+    stream.write(struct.pack(">I", 0x68323634) + struct.pack(">III", 1 << 31 | rotation, *size))
+    data, sent, mark = b"", 0, b"\0\0\0\1\x09"
+    try:
+        while sent < 60 and (chunk := process.stdout.read1(1 << 16)):
+            data += chunk
+            while (end := data.find(mark, 5)) > 0:
+                unit, data = data[:end], data[end:]
+                picture = unit.find(b"\0\0\1\x65")
+                if picture >= 0:  # as MediaCodec, the parameters are in their own packet
+                    stream.write(struct.pack(">QI", 1 << 62, picture) + unit[:picture])
+                    unit = unit[picture:]
+                stream.write(struct.pack(">QI", sent * 33333 | (1 << 61 if picture >= 0 else 0), len(unit)) + unit)
+                stream.flush()
+                sent += 1
+        log("camera answers", len(stream.read(sent)) == sent)
+    finally:
+        process.kill()
+
+
 def handle(raw):
     try:
         client = context.wrap_socket(raw, server_side=True)
@@ -183,6 +210,8 @@ def handle(raw):
             line(stream, {"ok": True})
         elif kind == "video":
             video(stream)
+        elif kind == "camera":
+            camera(stream)
         elif kind == "audio":
             stream.write(struct.pack(">I", 0))
             stream.flush()

@@ -234,6 +234,34 @@ moved.connect([endpoint(47252)])
 wait(2)
 check(!moved.connected && !log(47252).contains("\"main\""), "an impostor receives nothing")
 
+// its camera, without giving it to macOS
+check(Webcam.units(Data([0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 0, 0, 3])).map { [UInt8]($0) }
+      == [[0x67, 1], [0x68, 2], [0x65, 0, 0, 3]] && Webcam.units(Data([0, 0, 1])).isEmpty && Webcam.units(Data()).isEmpty,
+      "the units of a video are found")
+var picture: CVPixelBuffer?, cameraEnd: Webcam.End?, cameraStarted = false
+let webcam = Webcam { Connection(to: endpoint(47251), identity: identity, expecting: saved.fingerprint, queue: $0) }
+webcam.onFrame = { frame in DispatchQueue.main.async { picture = frame } }
+webcam.onStart = { cameraStarted = true }
+webcam.onEnd = { cameraEnd = $0 }
+webcam.start()
+wait(8) { cameraEnd != nil }
+/// "blue", "red", "black" or another colour.
+func color(_ image: CVPixelBuffer, _ x: Int, _ y: Int) -> String {
+    CVPixelBufferLockBaseAddress(image, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+    let pixel = CVPixelBufferGetBaseAddress(image)! + y * CVPixelBufferGetBytesPerRow(image) + x * 4
+    let values = (0..<3).map { pixel.load(fromByteOffset: $0, as: UInt8.self) }.map { $0 > 200 ? "1" : $0 < 40 ? "0" : "?" }.joined()
+    return ["100": "blue", "001": "red", "000": "black"][values] ?? values
+}
+check(cameraStarted && webcam.frames >= 59, "the camera of the phone is received: \(webcam.frames) frames")
+if let picture {
+    check(CVPixelBufferGetWidth(picture) == 1920 && CVPixelBufferGetHeight(picture) == 1080, "in the size of a webcam")
+    check(color(picture, 960, 100) == "blue" && color(picture, 960, 980) == "red" && color(picture, 100, 540) == "black"
+          && color(picture, 1820, 540) == "black", "upright, with black sides")
+}
+check(log().contains("camera answers True"), "each frame is answered")
+if case .lost? = cameraEnd {} else { check(false, "a lost camera can be tried again") }
+
 // messages and files
 // the network of this Mac is not changed: only what macOS would answer
 var router = "192.168.1.1", answers: [Hotspot.Failure?] = [], asked: [String] = []

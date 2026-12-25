@@ -6,26 +6,32 @@ import os
 
 private let log = Logger(subsystem: "com.wrappy.link", category: "camera")
 
+private let rate: Int32 = 30
+
+private func createFormat() -> CMIOExtensionStreamFormat? {
+    var description: CMFormatDescription?
+    CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCVPixelFormatType_32BGRA, width: Int32(IdlePicture.width),
+                                   height: Int32(IdlePicture.height), extensions: nil, formatDescriptionOut: &description)
+    guard let description else { return nil }
+    let duration = CMTime(value: 1, timescale: rate)
+    return CMIOExtensionStreamFormat(formatDescription: description, maxFrameDuration: duration, minFrameDuration: duration,
+                                     validFrameDurations: nil)
+}
+
+/// What the apps receive: the pictures of the phone, or the idle one.
 final class CameraStream: NSObject, CMIOExtensionStreamSource {
     private(set) var stream: CMIOExtensionStream!
     let formats: [CMIOExtensionStreamFormat]
     private let queue = DispatchQueue(label: "camera", qos: .userInteractive)
-    private let picture: TestPicture
-    private let format: CMFormatDescription
+    private let idle: CVPixelBuffer
     private var timer: DispatchSourceTimer?
-    private var number = 0
+    private var last = 0.0 // time of the last picture of the phone
+    private var sent = (phone: 0, idle: 0)
 
     init?(id: UUID) {
-        var description: CMFormatDescription?
-        CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCVPixelFormatType_32BGRA,
-                                       width: Int32(TestPicture.width), height: Int32(TestPicture.height),
-                                       extensions: nil, formatDescriptionOut: &description)
-        guard let description, let picture = TestPicture() else { return nil }
-        format = description
-        self.picture = picture
-        let duration = CMTime(value: 1, timescale: TestPicture.rate)
-        formats = [CMIOExtensionStreamFormat(formatDescription: description, maxFrameDuration: duration,
-                                             minFrameDuration: duration, validFrameDurations: nil)]
+        guard let format = createFormat(), let idle = IdlePicture.create() else { return nil }
+        formats = [format]
+        self.idle = idle
         super.init()
         stream = CMIOExtensionStream(localizedName: "Wrappy Camera", streamID: id, direction: .source,
                                      clockType: .hostTime, source: self)
@@ -36,9 +42,7 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
     func streamProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionStreamProperties {
         let result = CMIOExtensionStreamProperties(dictionary: [:])
         if properties.contains(.streamActiveFormatIndex) { result.activeFormatIndex = 0 }
-        if properties.contains(.streamFrameDuration) {
-            result.frameDuration = CMTime(value: 1, timescale: TestPicture.rate)
-        }
+        if properties.contains(.streamFrameDuration) { result.frameDuration = CMTime(value: 1, timescale: rate) }
         return result
     }
 
@@ -50,9 +54,14 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
     func startStream() throws {
         queue.sync {
             guard timer == nil else { return }
-            let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            timer.schedule(deadline: .now(), repeating: 1 / Double(TestPicture.rate), leeway: .milliseconds(2))
-            timer.setEventHandler { [weak self] in self?.sendFrame() }
+            sent = (0, 0)
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: 1 / Double(rate))
+            timer.setEventHandler { [weak self] in
+                guard let self, CMClockGetTime(CMClockGetHostTimeClock()).seconds - self.last > 1 else { return }
+                self.sent.idle += 1
+                self.send(self.idle)
+            }
             timer.resume()
             self.timer = timer
         }
@@ -60,42 +69,134 @@ final class CameraStream: NSObject, CMIOExtensionStreamSource {
     }
 
     func stopStream() throws {
-        queue.sync {
+        let sent = queue.sync {
             timer?.cancel()
             timer = nil
+            return self.sent
         }
-        log.notice("stopped after \(self.number) frames")
+        log.notice("stopped after \(sent.phone) frames of the phone, \(sent.idle) idle")
     }
 
-    private func sendFrame() {
-        guard let buffer = picture.frame(number) else { return }
-        number += 1
+    /// A picture of the phone.
+    func show(_ picture: CVPixelBuffer) {
+        guard CVPixelBufferGetWidth(picture) == IdlePicture.width, CVPixelBufferGetHeight(picture) == IdlePicture.height,
+              CVPixelBufferGetPixelFormatType(picture) == kCVPixelFormatType_32BGRA else { return }
+        queue.async {
+            self.last = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+            guard self.timer != nil else { return } // no app uses the camera
+            self.sent.phone += 1
+            self.send(picture)
+        }
+    }
+
+    private func send(_ picture: CVPixelBuffer) {
         let now = CMClockGetTime(CMClockGetHostTimeClock())
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: TestPicture.rate),
-                                        presentationTimeStamp: now, decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: rate), presentationTimeStamp: now,
+                                        decodeTimeStamp: .invalid)
+        // the one of the picture itself: it must describe its colours too
+        var format: CMFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: picture, formatDescriptionOut: &format)
+        guard let format else { return }
         var sample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: picture, formatDescription: format,
                                                  sampleTiming: &timing, sampleBufferOut: &sample)
         guard let sample else { return }
         stream.send(sample, discontinuity: [], hostTimeInNanoseconds: UInt64(now.seconds * 1_000_000_000))
     }
 }
 
+/// Where Wrappy Link puts the pictures of the phone.
+final class PhoneStream: NSObject, CMIOExtensionStreamSource {
+    private(set) var stream: CMIOExtensionStream!
+    let formats: [CMIOExtensionStreamFormat]
+    private let onPicture: (CVPixelBuffer) -> Void
+    private let lock = NSLock()
+    private var client: CMIOExtensionClient?
+
+    init?(id: UUID, onPicture: @escaping (CVPixelBuffer) -> Void) {
+        guard let format = createFormat() else { return nil }
+        formats = [format]
+        self.onPicture = onPicture
+        super.init()
+        stream = CMIOExtensionStream(localizedName: "Phone", streamID: id, direction: .sink, clockType: .hostTime,
+                                     source: self)
+    }
+
+    var availableProperties: Set<CMIOExtensionProperty> {
+        [.streamActiveFormatIndex, .streamFrameDuration, .streamSinkBufferQueueSize, .streamSinkBuffersRequiredForStartup]
+    }
+
+    func streamProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionStreamProperties {
+        let result = CMIOExtensionStreamProperties(dictionary: [:])
+        if properties.contains(.streamActiveFormatIndex) { result.activeFormatIndex = 0 }
+        if properties.contains(.streamFrameDuration) { result.frameDuration = CMTime(value: 1, timescale: rate) }
+        if properties.contains(.streamSinkBufferQueueSize) { result.sinkBufferQueueSize = 3 }
+        if properties.contains(.streamSinkBuffersRequiredForStartup) { result.sinkBuffersRequiredForStartup = 1 }
+        return result
+    }
+
+    func setStreamProperties(_ properties: CMIOExtensionStreamProperties) throws {}
+
+    // another app must not be able to change what the camera shows
+    func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
+        let signature = Signature(of: client.pid)
+        guard let signature, signature.isOurs else {
+            log.error("refused the process \(client.pid): \(String(describing: signature), privacy: .public)")
+            return false
+        }
+        lock.withLock { self.client = client }
+        return true
+    }
+
+    func startStream() throws {
+        log.notice("the phone is connected")
+        if let client = lock.withLock({ client }) { receive(from: client) }
+    }
+
+    func stopStream() throws {
+        lock.withLock { client = nil }
+        log.notice("the phone is away")
+    }
+
+    private func receive(from client: CMIOExtensionClient) {
+        guard lock.withLock({ self.client?.clientID == client.clientID }) else { return }
+        stream.consumeSampleBuffer(from: client) { [weak self] sample, number, _, _, error in
+            guard let self else { return }
+            if let sample {
+                if let picture = sample.imageBuffer { self.onPicture(picture) }
+                let time = UInt64(CMClockGetTime(CMClockGetHostTimeClock()).seconds * 1_000_000_000)
+                self.stream.notifyScheduledOutputChanged(
+                    CMIOExtensionScheduledOutput(sequenceNumber: number, hostTimeInNanoseconds: time))
+            }
+            if sample != nil, error == nil { return self.receive(from: client) }
+            // nothing yet: it does not wait for the next one, so do not ask in a loop
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { self.receive(from: client) }
+        }
+    }
+}
+
 final class CameraDevice: NSObject, CMIOExtensionDeviceSource {
     private(set) var device: CMIOExtensionDevice!
     private let stream: CameraStream
+    private let phone: PhoneStream
 
     // the apps remember the camera by these identifiers: never change them
     init?(_: Void = ()) {
-        guard let stream = CameraStream(id: UUID(uuidString: "6E0B3C52-54B8-4A0F-9B0E-0C2F5B1D7A11")!) else { return nil }
+        guard let stream = CameraStream(id: UUID(uuidString: "6E0B3C52-54B8-4A0F-9B0E-0C2F5B1D7A11")!),
+              let phone = PhoneStream(id: UUID(uuidString: "0D7E4B1A-9C35-4E0B-8F52-3A6D1C7B9E24")!, onPicture: stream.show)
+        else { return nil }
         self.stream = stream
+        self.phone = phone
         super.init()
         device = CMIOExtensionDevice(localizedName: "Wrappy Camera",
                                      deviceID: UUID(uuidString: "B1C6F6D4-3D0E-4B59-8E55-7A4C1D9E2F10")!,
                                      legacyDeviceID: nil, source: self)
     }
 
-    func addStream() throws { try device.addStream(stream.stream) }
+    func addStreams() throws {
+        try device.addStream(stream.stream)
+        try device.addStream(phone.stream)
+    }
 
     var availableProperties: Set<CMIOExtensionProperty> { [.deviceTransportType, .deviceModel] }
 
@@ -117,7 +218,7 @@ final class CameraProvider: NSObject, CMIOExtensionProviderSource {
         self.camera = camera
         super.init()
         provider = CMIOExtensionProvider(source: self, clientQueue: nil)
-        try camera.addStream()
+        try camera.addStreams()
         try provider.addDevice(camera.device)
     }
 
