@@ -46,13 +46,18 @@ struct PhoneView: View {
     @ObservedObject var phone: Phone
     @State private var dropping = false
     @State private var forward = true
+    @State private var showSignalPanel = false
+    @AppStorage("followPhoneMotion") private var followMotion = true
+    @AppStorage("showPhoneProximity") private var trackNearby = false
     @Namespace private var tab
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         let theme = Theme()
+        let signalPresented = showSignalPanel && phone.connected
         HStack(spacing: 0) {
-            PhoneStage(model: model, phone: phone)
+            PhoneStage(model: model, phone: phone, followMotion: followMotion, trackNearby: trackNearby,
+                       showSignal: { showSignalPanel = true })
             VStack(spacing: 0) {
                 tabs(theme).padding(.bottom, 12)
                 ZStack {
@@ -87,13 +92,32 @@ struct PhoneView: View {
             }
         }
         .background {
-            WindowDrop(folder: DropFolder(path: Phone.inbox, phone: phone, over: { dropping = $0 != nil && phone.connected }, drop: {
-                guard phone.connected, case .files(let files) = $0 else { return }
+            WindowDrop(folder: DropFolder(path: Phone.inbox, phone: phone, over: {
+                dropping = $0 != nil && phone.connected && !signalPresented
+            }, drop: {
+                guard phone.connected, !signalPresented, case .files(let files) = $0 else { return }
                 files.forEach { phone.send(file: $0) }
                 model.page = .home
             }, onlyFiles: true)).ignoresSafeArea()
         }
         .animation(.smooth(duration: 0.25), value: dropping)
+        .disabled(signalPresented)
+        .accessibilityHidden(signalPresented)
+        .overlay {
+            if signalPresented {
+                ZStack {
+                    Theme.ink.opacity(0.18).ignoresSafeArea()
+                        .onTapGesture { showSignalPanel = false }
+                        .accessibilityHidden(true)
+                    SignalPanel(presence: phone.presence, followMotion: $followMotion, trackNearby: $trackNearby,
+                                close: { showSignalPanel = false })
+                }
+                .onExitCommand { showSignalPanel = false }
+                .transition(.opacity)
+            }
+        }
+        .onChange(of: phone.connected) { if !phone.connected { showSignalPanel = false } }
+        .animation(still ? nil : .smooth(duration: 0.2), value: signalPresented)
         .environment(\.theme, theme)
         .tint(theme.accent)
     }

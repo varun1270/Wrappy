@@ -6,6 +6,7 @@ final class MotionSettings: ObservableObject {
     @Published var follow = true
     @Published var nearby = false
     @Published var showSignal = false
+    var signalSize = CGSize.zero
 }
 
 struct MotionFixture: View {
@@ -17,10 +18,22 @@ struct MotionFixture: View {
         HStack {
             TrackedPhone(presence: presence, state: .init(connected: true), screen: screen, open: {})
                 .frame(width: 280, height: 410)
-            SignalControl(presence: presence, followMotion: $settings.follow, trackNearby: $settings.nearby,
-                          expanded: $settings.showSignal)
         }
         .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if settings.showSignal {
+                SignalPanel(presence: presence, followMotion: $settings.follow, trackNearby: $settings.nearby,
+                            close: { settings.showSignal = false })
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear
+                                .onChange(of: geometry.size, initial: true) { settings.signalSize = geometry.size }
+                                .onDisappear { settings.signalSize = .zero }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -158,24 +171,21 @@ require(animated, "The renderer should show intermediate poses while moving from
 print("PASS: upright, flat, up, down, back to flat, and smooth interpolation in rendered GPU frames")
 
 settings.showSignal = true
-wait(2) { window.attachedSheet != nil }
-guard let sheet = window.attachedSheet else {
-    require(false, "The native signal sheet did not open")
-    exit(1)
-}
-let sheetSize = sheet.frame.size
+wait(2) { settings.signalSize != .zero }
+require(settings.signalSize != .zero && window.attachedSheet == nil, "The signal panel should open in the main window")
+let panelSize = settings.signalSize
 for step in 0..<50 {
     settings.nearby = step.isMultiple(of: 2)
     presence.receiveWiFi(["wifiRssi": step.isMultiple(of: 2) ? -51 : -81])
     presence.sample(step.isMultiple(of: 2) ? -53 : -86, at: Double(step))
     sendPitch(sin(Double(step) * 0.23) * 90)
     wait(0.06)
-    require(window.attachedSheet === sheet && sheet.frame.size == sheetSize,
-            "The signal sheet changed size during motion and signal updates")
+    require(settings.signalSize == panelSize && window.attachedSheet == nil,
+            "The Glass signal panel changed size or presented a sheet during live updates")
 }
 settings.showSignal = false
-wait(2) { window.attachedSheet == nil }
-require(window.attachedSheet == nil, "The signal sheet did not close")
-let resumed = renderedBands("tilt down after closing the sheet", degrees: 30)
-require(resumed.top.width > resumed.bottom.width * 1.04, "Tracking should resume after closing the signal sheet")
-print("PASS: native signal sheet stayed stable through 50 live updates, closed normally, and tracking resumed")
+wait(2) { settings.signalSize == .zero }
+require(settings.signalSize == .zero, "The Glass signal panel did not close")
+let resumed = renderedBands("tilt down after closing the panel", degrees: 30)
+require(resumed.top.width > resumed.bottom.width * 1.04, "Tracking should resume after closing the signal panel")
+print("PASS: the in-window Glass panel stayed stable through 50 live updates, closed normally, and tracking resumed")

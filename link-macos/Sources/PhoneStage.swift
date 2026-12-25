@@ -4,12 +4,12 @@ import SwiftUI
 struct PhoneStage: View {
     @ObservedObject var model: Model
     @ObservedObject var phone: Phone
+    let followMotion: Bool
+    let trackNearby: Bool
+    let showSignal: () -> Void
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("followPhoneMotion") private var followMotion = true
-    @AppStorage("showPhoneProximity") private var trackNearby = false
     @State private var screen: CGImage?
-    @State private var showSignalPanel = false
     @ObservedObject private var look = PhoneLook.shared
 
     private var active: TransferState? { phone.transfers.first { !$0.done } }
@@ -46,8 +46,7 @@ struct PhoneStage: View {
                                   : battery > 60 ? "battery.100percent" : battery > 20 ? "battery.50percent"
                                   : "battery.25percent").contentTransition(.numericText())
                         }
-                        SignalControl(presence: phone.presence, followMotion: $followMotion, trackNearby: $trackNearby,
-                                      expanded: $showSignalPanel)
+                        SignalControl(presence: phone.presence, action: showSignal)
                     } else {
                         Label("Looking for it on this Wi-Fi", systemImage: "wifi").symbolEffect(.variableColor.iterative)
                     }
@@ -194,17 +193,15 @@ private struct ProximityReadout: View {
     }
 }
 
-struct SignalControl: View {
+private struct SignalControl: View {
     @ObservedObject var presence: PhonePresence
-    @Binding var followMotion: Bool
-    @Binding var trackNearby: Bool
-    @Binding var expanded: Bool
+    let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var wifi: WiFiReading? { presence.wifi.map { WiFiReading(rssi: $0) } }
 
     var body: some View {
-        Button { expanded.toggle() } label: {
+        Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: "wifi", variableValue: wifi?.symbolValue)
                 Text(wifi.map { "\($0.rssi)\u{202f}dBm" } ?? "Signal")
@@ -215,40 +212,72 @@ struct SignalControl: View {
         .buttonStyle(Pressable(radius: 8, fill: Theme.chip))
         .help("Phone signal and proximity")
         .accessibilityLabel(wifi.map { "Phone Wi-Fi, \($0.strength), \($0.rssi) dBm" } ?? "Phone signal and proximity")
-        .sheet(isPresented: $expanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                Heading(text: "Signal & proximity")
+    }
+}
+
+struct SignalPanel: View {
+    @ObservedObject var presence: PhonePresence
+    @Binding var followMotion: Bool
+    @Binding var trackNearby: Bool
+    let close: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var wifi: WiFiReading? { presence.wifi.map { WiFiReading(rssi: $0) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Signal & proximity").font(.system(size: 21, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 0) {
                 row("Phone Wi-Fi", wifi.map { "\($0.strength) · \($0.rssi) dBm" } ?? "Unavailable",
                     icon: "wifi", value: wifi?.symbolValue)
+                Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 54).padding(.trailing, 12)
                 let strength = presence.signal.map { " · \($0) dBm" } ?? ""
                 row("Relative proximity", presence.proximityLabel + strength, icon: "wave.3.right")
-                Divider()
+            }.group(16)
+
+            VStack(alignment: .leading, spacing: 10) {
                 Toggle("Follow phone movement", isOn: $followMotion).disabled(reduceMotion)
                 Toggle("Use Bluetooth proximity", isOn: $trackNearby)
-                Text("Bluetooth estimates proximity from signal strength.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                HStack {
-                    if presence.nearby == .permission {
-                        Button("Allow Bluetooth") { presence.allowBluetooth() }
-                    }
-                    Spacer()
-                    Button("Done") { expanded = false }.keyboardShortcut(.defaultAction)
+            }
+            .toggleStyle(.switch).tint(theme.accent).font(.system(size: 13.5, weight: .medium))
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12).group(16)
+
+            Text("Bluetooth estimates proximity from signal strength.")
+                .font(.system(size: 12)).foregroundStyle(Theme.dim)
+
+            HStack {
+                if presence.nearby == .permission {
+                    SmallButton("Allow Bluetooth") { presence.allowBluetooth() }
                 }
-            }.padding(20).frame(width: 310, height: 320)
+                Spacer()
+                Button(action: close) {
+                    Text("Done").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 22).frame(height: 36)
+                }
+                .buttonStyle(Pressable(radius: 18, fill: theme.accent, solid: true))
+                .keyboardShortcut(.defaultAction)
+            }
         }
+        .foregroundStyle(Theme.ink)
+        .padding(20).frame(width: 368, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        .glass(RoundedRectangle(cornerRadius: 28, style: .continuous), white: 0.68)
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
     }
 
     private func row(_ title: String, _ detail: String, icon: String, value: Double? = nil) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon, variableValue: value)
-                .font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
-                .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent).frame(width: 32, height: 32)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11))
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(detail).font(.system(size: 12)).foregroundStyle(Theme.dim).monospacedDigit().lineLimit(1)
             }
-        }.accessibilityElement(children: .combine)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 9)
+            .accessibilityElement(children: .combine)
     }
 }
 
