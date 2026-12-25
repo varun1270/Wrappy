@@ -40,7 +40,7 @@ APPS = ["Calculator", "Calendar", "Camera", "Chat", "Clock", "Contacts", "Files"
 
 
 def status(can=True):
-    return {"type": "status", "battery": 72, "charging": False, "free": 40_890_000_000, "total": 115_180_000_000,
+    return {"type": "status", "battery": 72, "charging": False, "hotspot": False, "free": 40_890_000_000, "total": 115_180_000_000,
             "folders": True, "pen": True, "can": {k: can or k == "control" for k in ("control", "notifications", "files", "photos", "sound")},
             "media": {"title": "Morning Walk", "artist": "The Quiet Hours", "playing": True}}
 

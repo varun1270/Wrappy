@@ -56,6 +56,9 @@ def free(parent, name):
 
 def browse(message, send):
     """The files, in a folder of this Mac."""
+    if message["type"] == "hotspot":
+        return send({"type": "status", "battery": 72, "hotspot": message["on"], "folders": True,
+                     "can": {"control": True, "files": True}})
     if message["type"] != "request":
         return
     reply = {"type": "answer", "id": message["id"]}
@@ -126,7 +129,7 @@ def handle(raw):
         elif kind == "main":
             line(stream, {"type": "hello", "name": "Fake phone"})
             line(stream, {"type": "status", "battery": 72, "charging": True, "can": {"control": True, "files": True},
-                          "folders": True})
+                          "folders": True, "hotspot": False})
             line(stream, {"type": "notification", "key": "k", "app": "Chat", "title": "Hi", "text": "There",
                           "time": 1000, "actions": [{"index": 0, "title": "Reply", "reply": True}]}) if not os.environ.get("DEMO") else None
             line(stream, {"type": "mac-volume", "value": 0.25})

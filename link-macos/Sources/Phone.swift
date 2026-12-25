@@ -50,6 +50,7 @@ final class Phone: ObservableObject, Identifiable {
         var name: String
         var address: String?
         var displayText: String?
+        var hotspot: String? // its name
     }
 
     @Published private(set) var saved: Saved
@@ -60,6 +61,7 @@ final class Phone: ObservableObject, Identifiable {
     @Published private(set) var mirroring = false
     @Published private(set) var waitingForConsent = false
     @Published private(set) var extending = false // it is a display of this Mac
+    @Published private(set) var internet = Hotspot.State.off // of the phone, used by this Mac
     @Published var torch = false
 
     var id: String { saved.fingerprint }
@@ -68,6 +70,7 @@ final class Phone: ObservableObject, Identifiable {
     var ringing: Bool { status["ringing"] as? Bool ?? false }
     var media: JSON { status["media"] as? JSON ?? [:] }
     var hasPen: Bool { status["pen"] as? Bool ?? false }
+    var hasHotspot: Bool { status["hotspot"] != nil }
     func can(_ what: String) -> Bool { (status["can"] as? JSON)?[what] as? Bool ?? false }
 
     // events for the application
@@ -99,13 +102,18 @@ final class Phone: ObservableObject, Identifiable {
     private var penRefused = false // said only once
     private var consentRequest: UUID?
     private var queued: [() -> Void] = [] // transfers
+    private let hotspot: Hotspot
+    private let folder: URL
+    private var hotspotAddress: String? // of the phone, while this Mac uses its hotspot
 
     var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Wrappy")
 
-    init(_ saved: Saved, identity: MacIdentity) {
+    init(_ saved: Saved, identity: MacIdentity, folder: URL, hotspot: Hotspot = Hotspot()) {
         self.saved = saved
         self.identity = identity
+        self.folder = folder
+        self.hotspot = hotspot
     }
 
     // MARK: Connection
@@ -115,6 +123,7 @@ final class Phone: ObservableObject, Identifiable {
         guard !connected, !connecting else { return }
         var candidates = endpoints
         if let address = saved.address, let known = parseAddress(address) { candidates.insert(known, at: 0) }
+        if let hotspotAddress, let known = parseAddress(hotspotAddress) { candidates.insert(known, at: 0) }
         connecting = true
         func next() {
             guard !candidates.isEmpty else {
@@ -136,7 +145,7 @@ final class Phone: ObservableObject, Identifiable {
         main = connection
         self.endpoint = endpoint
         // the address to use when the phone is not advertised on this network
-        if let address = connection.address { saved.address = address }
+        if let address = connection.address, address != hotspotAddress { saved.address = address }
         lastMessage = Date()
         connection.send(["open": "main"])
         connection.send(["type": "ping"])
@@ -324,6 +333,73 @@ final class Phone: ObservableObject, Identifiable {
             mirror.start(executable: program, resources: resources, title: "\(saved.name) · Wrappy Link")
         } catch {
             onMessage(error.localizedDescription)
+        }
+    }
+
+    // MARK: Hotspot
+
+    /// Use the mobile internet of the phone.
+    func useInternet() {
+        guard internet == .off else { return }
+        guard let name = saved.hotspot else { return onMessage("Type the name of the hotspot of the phone in the settings first.") }
+        guard connected else { return onMessage("The phone is not connected") }
+        internet = .starting
+        send(["type": "hotspot", "on": true])
+        // the phone may leave the Wi-Fi at once: do not wait for its answer
+        let address = main?.address?.split(separator: ":").first.map(String.init)
+        hotspot.join(name, Hotspot.password(folder, id), phone: address) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let router):
+                self.internet = .on
+                self.hotspotAddress = "\(router):\(self.displayPort)"
+                self.disconnect() // the previous network is gone
+                self.connect([])
+                self.watchHotspot(router)
+            case .failure(let error):
+                self.internet = .off
+                self.send(["type": "hotspot", "on": false])
+                self.onMessage(error.localizedDescription)
+            }
+        }
+    }
+
+    /// macOS goes back by itself to a network it knows.
+    func stopInternet() {
+        guard internet != .off else { return }
+        hotspot.cancel()
+        if internet == .on, !connected { onMessage("The phone is not connected: turn off its hotspot on it.") }
+        send(["type": "hotspot", "on": false])
+        if internet == .starting { internet = .off }
+    }
+
+    func saveHotspot(_ name: String, password: String?) {
+        do {
+            try Hotspot.save(password, folder, id)
+            saved.hotspot = name.isEmpty ? nil : name
+            onChange()
+        } catch {
+            onMessage(error.localizedDescription)
+        }
+    }
+
+    var hotspotHasPassword: Bool { Hotspot.password(folder, id) != nil }
+
+    /// Nothing about it stays on this Mac.
+    func forgetHotspot() {
+        hotspot.cancel()
+        try? Hotspot.save(nil, folder, id)
+    }
+
+    private func watchHotspot(_ router: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.hotspot.left(router) { [weak self] left in
+                guard let self, self.internet == .on else { return }
+                guard left else { return self.watchHotspot(router) }
+                self.internet = .off
+                self.hotspotAddress = nil
+                self.disconnect()
+            }
         }
     }
 

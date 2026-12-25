@@ -67,9 +67,11 @@ final class Phone {
     private final Context context;
     private MediaPlayer ringing;
     private int volume;
+    final Hotspot hotspot;
 
     Phone(Context context) {
         this.context = context;
+        hotspot = new Hotspot(context, this);
     }
 
     // --- State
@@ -88,6 +90,7 @@ final class Phone {
                 "free", storage.getAvailableBytes(), "total", storage.getTotalBytes(),
                 "ringing", ringing != null, "media", media(),
                 "pen", hasPen(),
+                "hotspot", hotspot.exists() ? hotspot.isOn() : null, // absent if there is none
                 "folders", true, // it knows "folder" in put, and the requests "move" and "folder"
                 "can", Json.of("control", ControlService.get() != null,
                         "notifications", NotificationsService.get() != null,

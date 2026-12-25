@@ -39,6 +39,7 @@ or a file manager, Android 13 and later first refuse _Control the screen_ and _N
 | Send files, texts and links to the Mac: _Share_, _Send to Mac_, in `Downloads/Wrappy` | |
 | Shared clipboard | |
 | Open an app, a link or a number on the phone | opens at once with _Control the screen_, otherwise by a notification |
+| Use the mobile internet of the phone on the Mac, by its hotspot | turned on at once with _Control the screen_, otherwise by a notification |
 | Battery, storage, flashlight, find my phone, find my Mac | |
 | From the phone: battery and volume of the Mac, mute it, turn off its display | |
 
@@ -67,6 +68,14 @@ asks once to allow Wrappy Link in _Accessibility_, when the pen is first used. T
 the display, and neither does a passive stylus with a rubber tip, which Android can not distinguish from a finger. A
 tablet has more space than a phone, according to its size.
 
+To use the internet of the phone, type the name and the password of its hotspot in the settings, once: Android does
+not tell them to the apps. Then choose _Use its internet_ in the menu bar. Android does not let an app turn on the
+hotspot either, so _Control the screen_ opens its page and presses its switch. The phone must be unlocked, and a Xiaomi
+phone needs the same permission as above, otherwise a notification must be tapped. If the hotspot has a password, macOS
+asks to allow Wrappy Link in _Location Services_, since it hides the names of the networks from the other apps. The Mac
+remembers the network of a hotspot without a password: anybody can join it, or create one with the same name.
+_Stop using its internet_ turns off the hotspot, and macOS goes back to a Wi-Fi it knows.
+
 Android sets some limits to the apps, which only adb can exceed:
 
  - what is copied on the phone is only sent by the button _Clipboard_ (also in the quick settings) or
@@ -92,6 +101,8 @@ Android sets some limits to the apps, which only adb can exceed:
  - The files received get a safe name in the chosen folder. The Mac can only reach the shared storage of the
    phone, and a file only appears once it is complete. The Mac never opens by itself a link or a
    file it received. The phone only opens the links of the web, phone, messages, mail and maps.
+ - The password of the hotspot is in the same folder as the key of the Mac, readable by the user only. It is not sent
+   to the phone, and _Forget_ deletes it.
  - What is marked as private by the password managers is not sent by the shared clipboard.
  - Wrappy connects to Wrappy Link on a port of this Mac only, with a secret given in its environment
    (option `--link`).
@@ -120,6 +131,10 @@ In `main`, `display` asks the phone to open its display, which answers `display-
 The requests `move` (`path`, to `folder`) and `folder` (create `name` in `path`) give the new `path`.
 The phone says `"folders": true` in its status if it knows them and the `folder` of `put`: otherwise the Mac only
 sends files to `Download/Wrappy Link`. It says `"pen": true` if it has an active pen.
+
+`{"type": "hotspot", "on": true}` asks the phone to turn on its hotspot, or to turn it off. The phone tells its state by
+`hotspot` in its status, which is absent if it has none. The Mac does not wait for it, since the phone may leave the
+Wi-Fi at once: it looks for the network, then connects to the phone at the address of its router.
 
 ## Tests
 

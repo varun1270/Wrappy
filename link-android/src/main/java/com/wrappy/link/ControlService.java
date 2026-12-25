@@ -1,9 +1,11 @@
 package com.wrappy.link;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.accessibilityservice.GestureDescription.StrokeDescription;
 import android.accessibilityservice.InputMethod;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Path;
@@ -30,7 +32,7 @@ import java.util.Map;
  * Tap, swipe and type for the Mac which mirrors the phone.
  *
  * The content of the windows is not collected: only the focused field is used, to type
- * into it or to copy its selection when the Mac asks for it.
+ * into it or to copy its selection when the Mac asks for it, and the switch of the hotspot.
  */
 public final class ControlService extends AccessibilityService {
     private static volatile ControlService active;
@@ -41,6 +43,7 @@ public final class ControlService extends AccessibilityService {
     private float scrollX;
     private float scrollY;
     private PointF scrollAt;
+    private Press press;
 
     /** A finger on the screen, whose moves are sent by successive gestures. */
     private static final class Pointer {
@@ -51,6 +54,21 @@ public final class ControlService extends AccessibilityService {
 
         Pointer(PointF at) {
             this.at = at;
+        }
+    }
+
+    /** A switch to press, on a page which is being opened. */
+    private static final class Press {
+        final ComponentName page;
+        final boolean on;
+        final Runnable already;
+        boolean visible;
+        AccessibilityNodeInfo pressed;
+
+        Press(ComponentName page, boolean on, Runnable already) {
+            this.page = page;
+            this.on = on;
+            this.already = already;
         }
     }
 
@@ -66,7 +84,12 @@ public final class ControlService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // nothing is collected
+        // nothing is collected: only the opening of a page, while its switch has to be pressed
+        if (press != null && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && event.getPackageName() != null) {
+            press.visible = press.page.getPackageName().contentEquals(event.getPackageName())
+                    && press.page.getClassName().contentEquals(String.valueOf(event.getClassName()));
+        }
     }
 
     @Override
@@ -241,6 +264,90 @@ public final class ControlService extends AccessibilityService {
                 dispatching = false;
             }
         }, handler);
+    }
+
+    // --- Switch of a page
+
+    /** Press the first switch of this page of the settings, once it is visible. Call already if it is not needed. */
+    void pressSwitch(ComponentName page, boolean on, Runnable already) {
+        press = new Press(page, on, already);
+        listenWindows(true);
+        findSwitch(press);
+    }
+
+    private void findSwitch(Press current) {
+        if (press != current || current.pressed != null) {
+            return;
+        }
+        AccessibilityNodeInfo root = current.visible ? getRootInActiveWindow() : null;
+        if (root != null && current.page.getPackageName().contentEquals(root.getPackageName())) {
+            AccessibilityNodeInfo found = firstSwitch(root);
+            if (found != null) {
+                if (found.isChecked() == current.on) {
+                    current.already.run();
+                } else if (press(found)) {
+                    current.pressed = found;
+                }
+                return;
+            }
+        }
+        handler.postDelayed(() -> findSwitch(current), 50);
+    }
+
+    /** It did not do what was expected: put it back. */
+    void undoPress() {
+        Press last = press;
+        if (last != null && last.visible && last.pressed != null && last.pressed.refresh()
+                && last.pressed.isChecked() == last.on) {
+            press(last.pressed);
+        }
+        endPress();
+    }
+
+    /** Go back to what the user was doing. */
+    void leavePage() {
+        if (press != null && press.visible) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+        }
+        endPress();
+    }
+
+    private void endPress() {
+        if (press != null) {
+            press = null;
+            listenWindows(false);
+        }
+    }
+
+    private void listenWindows(boolean on) {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info != null) {
+            info.eventTypes = on ? info.eventTypes | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                                 : info.eventTypes & ~AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+            setServiceInfo(info);
+        }
+    }
+
+    private static AccessibilityNodeInfo firstSwitch(AccessibilityNodeInfo node) {
+        if (node == null || node.isCheckable() && node.isEnabled()) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); ++i) {
+            AccessibilityNodeInfo found = firstSwitch(node.getChild(i));
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    // the switch itself, or its row
+    private static boolean press(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo target = node;
+        while (target != null && !target.isClickable()) {
+            target = target.getParent();
+        }
+        return target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
 
     // --- Keys and texts

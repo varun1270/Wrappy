@@ -172,6 +172,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         phones.removeAll { $0.id == id }
         observers[id] = nil
         phone.stopExtending()
+        phone.forgetHotspot()
         phone.disconnect()
         save()
         if phones.isEmpty, pairing == nil { pair() }
@@ -179,7 +180,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     func add(_ saved: Phone.Saved) {
         guard let identity else { return }
-        let phone = Phone(saved, identity: identity)
+        let phone = Phone(saved, identity: identity, folder: Self.folder)
         phone.onChange = { [weak self, weak phone] in
             guard let self else { return }
             self.save()

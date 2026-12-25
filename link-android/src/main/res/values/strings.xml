@@ -3,5 +3,5 @@
     <string name="share">Send to Mac</string>
     <string name="clipboard_tile">Clipboard to Mac</string>
     <string name="control_label">Wrappy Link control</string>
-    <string name="control_description">Lets your paired Mac tap, swipe and type on this phone while you mirror it. It is only used by a Mac you have paired, over an encrypted connection. You can turn it off at any time.</string>
+    <string name="control_description">Lets your paired Mac tap, swipe and type on this phone while you mirror it, and turn its hotspot on or off. It is only used by a Mac you have paired, over an encrypted connection. You can turn it off at any time.</string>
 </resources>

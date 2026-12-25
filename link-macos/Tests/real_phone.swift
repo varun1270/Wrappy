@@ -46,7 +46,7 @@ try JSONEncoder().encode(saved).write(to: store)
 print("paired:", saved.name, saved.address ?? "")
 print("unknown Mac refused:", refused(stranger, ["open": "main"]))
 
-let phone = Phone(saved, identity: identity)
+let phone = Phone(saved, identity: identity, folder: folder)
 phone.downloads = folder.appendingPathComponent("downloads")
 phone.onMessage = { print("message:", $0) }
 phone.connect([target])

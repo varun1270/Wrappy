@@ -215,13 +215,23 @@ wait(4) { refused }
 check(refused && log().contains("rejected"), "an unknown Mac is rejected")
 
 // another phone at the address of the paired one
-let moved = Phone(.init(fingerprint: saved.fingerprint, name: "Moved"), identity: identity)
+let moved = Phone(.init(fingerprint: saved.fingerprint, name: "Moved"), identity: identity, folder: folder)
 moved.connect([endpoint(47252)])
 wait(2)
 check(!moved.connected && !log(47252).contains("\"main\""), "an impostor receives nothing")
 
 // messages and files
-let phone = Phone(saved, identity: identity)
+// the network of this Mac is not changed: only what macOS would answer
+var router = "192.168.1.1", answers: [Hotspot.Failure?] = [], asked: [String] = []
+let network = Hotspot.Network(join: { name, password in
+    DispatchQueue.main.sync {
+        asked.append("\(name) \(password ?? "-")")
+        let answer = answers.isEmpty ? .notFound : answers.removeFirst()
+        if answer == nil { router = "localhost" } // where the simulated phone is
+        return answer
+    }
+}, router: { DispatchQueue.main.sync { router } }, pause: 0.05, timeout: 1)
+let phone = Phone(saved, identity: identity, folder: folder, hotspot: Hotspot(network))
 phone.downloads = folder.appendingPathComponent("downloads")
 var received: URL?, link: URL?
 phone.onReceived = { received = $0 }
@@ -265,6 +275,53 @@ check(phone.transfers.first?.error != nil
       && (try? FileManager.default.contentsOfDirectory(atPath: phone.downloads.path)) == ["evil.txt"],
       "an interrupted file is not kept")
 check(log().contains(#"Hello \"you\"\n"#), "a reply is sent")
+
+// its hotspot
+func opened() -> Int { log().components(separatedBy: #"open {"open": "main"}"#).count - 1 }
+var said = ""
+phone.onMessage = { said = $0 }
+check(phone.hasHotspot, "the phone has a hotspot")
+phone.useInternet()
+check(phone.internet == .off && said.contains("settings"), "the name of the hotspot must be known")
+phone.saveHotspot("Home", password: "secret 1")
+let password = folder.appendingPathComponent("hotspot-\(saved.fingerprint)")
+check(phone.saved.hotspot == "Home" && (try? FileManager.default.attributesOfItem(atPath: password.path))?[.posixPermissions] as? Int == 0o600,
+      "its password is only readable by the user")
+answers = [.notFound, .refused("wrong"), .refused("wrong"), nil]
+phone.useInternet()
+check(phone.internet == .starting, "it is starting")
+wait(5) { phone.internet == .off }
+check(phone.internet == .off && asked.count == 3 && said.contains("password"),
+      "a wrong password is not tried again and again")
+wait(3) { log().contains(#""on":false"#) }
+check(log().contains(#""on":false"#), "the hotspot is turned off if it can not be joined")
+answers = []
+phone.useInternet()
+wait(5) { phone.internet == .off }
+check(said.contains("not found") && router == "192.168.1.1", "a hotspot which does not appear is an error")
+(answers, asked) = ([.notFound, nil], [])
+let openings = opened()
+phone.useInternet()
+wait(5) { phone.internet == .on && phone.connected }
+check(phone.internet == .on && asked == ["Home secret 1", "Home secret 1"], "the hotspot is joined once it appears")
+check(phone.connected && opened() == openings + 1, "the phone is connected again through its hotspot")
+check(phone.saved.address == "127.0.0.1:47251", "its usual address is kept")
+phone.stopInternet()
+check(phone.internet == .on, "it is used until this Mac has left it")
+router = "192.168.1.1"
+wait(5) { phone.internet == .off }
+check(phone.internet == .off, "this Mac has left the hotspot")
+phone.connect([])
+wait(5) { phone.connected }
+answers = []
+phone.useInternet()
+phone.stopInternet()
+asked = []
+wait(0.5)
+check(phone.internet == .off && asked.count <= 1, "it can be stopped while it starts")
+phone.forgetHotspot()
+check(!FileManager.default.fileExists(atPath: password.path), "the password is deleted with the phone")
+phone.onMessage = { _ in }
 
 // a chosen folder of the phone, whose storage is this one
 let disk = FileManager.default

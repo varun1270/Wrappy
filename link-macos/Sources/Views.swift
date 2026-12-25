@@ -884,6 +884,11 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    if phone.hasHotspot || phone.saved.hotspot != nil {
+                        row("Hotspot", "To use its internet on this Mac") {
+                            HotspotFields(phone: phone)
+                        }
+                    }
                     row("Encryption", "TLS 1.3, only between this phone and this Mac") {
                         Text(phone.id.prefix(16)).font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Theme.dim).textSelection(.enabled).help("The start of the key of the phone")
@@ -927,6 +932,25 @@ struct SettingsView: View {
 
     private func toggle(_ title: String, _ detail: String, _ value: Binding<Bool>) -> some View {
         row(title, detail) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch) }
+    }
+}
+
+private struct HotspotFields: View {
+    @ObservedObject var phone: Phone
+    @State private var name = ""
+    @State private var password = ""
+
+    private var changed: Bool { name != phone.saved.hotspot ?? "" || !password.isEmpty }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Name", text: $name).frame(width: 130)
+            SecureField(phone.hotspotHasPassword ? "Saved" : "No password", text: $password).frame(width: 110)
+            SmallButton("Save") {
+                phone.saveHotspot(name, password: password)
+                password = ""
+            }.disabled(!changed)
+        }.textFieldStyle(.roundedBorder).fixedSize().onAppear { name = phone.saved.hotspot ?? "" }
     }
 }
 
@@ -1039,6 +1063,12 @@ struct MenuView: View {
                 Picker("Text on its display", selection: Binding(get: { phone.displayText },
                                                                  set: { phone.displayText = $0 })) {
                     ForEach(DisplayText.allCases, id: \.self) { Text($0.title) }
+                }
+                if phone.hasHotspot {
+                    Button(phone.internet == .off ? "Use its internet" : phone.internet == .on ? "Stop using its internet"
+                           : "Stop connecting to its hotspot") {
+                        phone.internet == .off ? phone.useInternet() : phone.stopInternet()
+                    }
                 }
                 Button("Send files...") { model.chooseFiles(for: phone) }
                 Button(phone.ringing ? "Stop ringing" : "Make the phone ring") {

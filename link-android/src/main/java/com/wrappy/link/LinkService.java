@@ -64,6 +64,7 @@ public final class LinkService extends Service {
     static final String ACTION_RING_STOP = "com.wrappy.link.RING_STOP";
     static final String ACTION_OFFER = "com.wrappy.link.OFFER";
     static final int PORT = 47150;
+    static final int ASK_TIMEOUT = 60_000;
     private static final int MAX_CONNECTIONS = 24;
 
     private static volatile LinkService active;
@@ -189,7 +190,7 @@ public final class LinkService extends Service {
                 .setContentText(label)
                 .setContentIntent(pending)
                 .setAutoCancel(true)
-                .setTimeoutAfter(60_000)
+                .setTimeoutAfter(ASK_TIMEOUT)
                 .build());
     }
 
@@ -249,6 +250,7 @@ public final class LinkService extends Service {
     public void onDestroy() {
         active = null;
         phone.ring(false);
+        phone.hotspot.close();
         unregisterReceiver(batteryReceiver);
         if (registration != null) {
             getSystemService(NsdManager.class).unregisterService(registration);
@@ -846,6 +848,10 @@ public final class LinkService extends Service {
                     break;
                 case "torch":
                     phone.torch(message.getBoolean("on"));
+                    break;
+                case "hotspot":
+                    boolean on = message.getBoolean("on");
+                    handler.post(() -> phone.hotspot.set(on));
                     break;
                 case "media":
                     phone.media(message.getString("command"));
