@@ -70,7 +70,9 @@ public final class LinkService extends Service {
     private static final int MAX_CONNECTIONS = 24;
 
     private static volatile LinkService active;
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private static final List<Runnable> macListeners = new CopyOnWriteArrayList<>();
     private static final List<Runnable> pulseListeners = new CopyOnWriteArrayList<>();
     private static final List<Runnable> transferListeners = new CopyOnWriteArrayList<>();
     private static volatile TransferSnapshot transferSnapshot;
@@ -145,6 +147,14 @@ public final class LinkService extends Service {
         listeners.remove(listener);
     }
 
+    static void addMacListener(Runnable listener) {
+        macListeners.add(listener);
+    }
+
+    static void removeMacListener(Runnable listener) {
+        macListeners.remove(listener);
+    }
+
     static void addPulseListener(Runnable listener) {
         pulseListeners.add(listener);
     }
@@ -161,26 +171,28 @@ public final class LinkService extends Service {
         transferListeners.remove(listener);
     }
 
+    private static void tellMacListeners() {
+        mainHandler.post(() -> {
+            for (Runnable listener : macListeners) {
+                listener.run();
+            }
+        });
+    }
+
     private static void tellPulseListeners() {
-        LinkService service = active;
-        if (service != null) {
-            service.handler.post(() -> {
-                for (Runnable listener : pulseListeners) {
-                    listener.run();
-                }
-            });
-        }
+        mainHandler.post(() -> {
+            for (Runnable listener : pulseListeners) {
+                listener.run();
+            }
+        });
     }
 
     private static void tellTransferListeners() {
-        LinkService service = active;
-        if (service != null) {
-            service.handler.post(() -> {
-                for (Runnable listener : transferListeners) {
-                    listener.run();
-                }
-            });
-        }
+        mainHandler.post(() -> {
+            for (Runnable listener : transferListeners) {
+                listener.run();
+            }
+        });
     }
 
     static TransferSnapshot transferSnapshot() {
@@ -224,11 +236,16 @@ public final class LinkService extends Service {
     }
 
     private static void tellListeners() {
-        new Handler(Looper.getMainLooper()).post(() -> {
+        mainHandler.post(() -> {
             for (Runnable listener : listeners) {
                 listener.run();
             }
         });
+    }
+
+    static boolean hasConnectedMac() {
+        LinkService service = active;
+        return service != null && !service.mains.isEmpty();
     }
 
     /** The battery and the volume of the connected Mac, or null. */
@@ -1095,7 +1112,7 @@ public final class LinkService extends Service {
                     break;
                 case "mac-status":
                     status = message;
-                    tellListeners();
+                    tellMacListeners();
                     break;
                 case "mac-pulse":
                     pulse = message;

@@ -49,6 +49,8 @@ final class BatteryView extends View {
             + "uniform float scale;"
             + "uniform float dp;"
             + "uniform float time;"
+            + "uniform float drop3; uniform float drop2;"
+            + "uniform float pulsePhase; uniform float shimmerPhase;"
             + "uniform float fill;"
             + "uniform float slope;"
             + "uniform float amp;"
@@ -82,6 +84,7 @@ final class BatteryView extends View {
             + "uniform float cometAng;"
             + "uniform float sheen;"
             + "uniform float2 primaryCenter;"
+            + "uniform float splitActive;"
             + "float smin(float a, float b, float k) {"
             + "  if (k <= 0.001) return min(a, b);"
             + "  float h = max(k - abs(a - b), 0.0) / k;"
@@ -91,36 +94,46 @@ final class BatteryView extends View {
             + "  if (b.z <= 0.5) return 10000.0;"
             + "  float2 q = p - b.xy;"
             + "  float len = length(q);"
-            + "  float ang = atan(q.y, q.x);"
-            // Rayleigh-Lamb scaling: smaller droplets oscillate noticeably faster than big drops.
-            + "  float rf = clamp(sqrt(refR / max(b.z, 8.0 * dp)), 0.85, 2.1);"
+            + "  float invLen = 1.0 / max(len, 0.001);"
+            + "  float c = len > 0.001 ? q.x * invLen : 1.0;"
+            + "  float s = len > 0.001 ? q.y * invLen : 0.0;"
+            + "  float c2 = c * c - s * s; float s2 = 2.0 * c * s;"
+            + "  float c3 = c * (c * c - 3.0 * s * s); float s3 = s * (3.0 * c * c - s * s);"
+            + "  float rf = clamp(sqrt(refR / max(b.z, 8.0 * dp)), 0.85, 2.0);"
+            + "  float p3 = rf * (drop3 + (t - time) * 0.9);"
+            + "  float p2 = rf * (drop2 + (t - time) * 0.7);"
+            + "  float h = (0.011 + 0.007 * energy + 0.008 * audio + 0.006 * heat) * (s3 * cos(p3) + c3 * sin(p3))"
+            + "          + (0.008 + 0.005 * energy + 0.006 * audio) * (c2 * cos(p2) + s2 * sin(p2));"
             + "  float wob = b.w;"
-            + "  float h = (0.015 + 0.009 * energy + 0.012 * audio + 0.010 * heat) * sin(3.0 * ang + t * rf * (0.95 + 0.4 * energy + 0.9 * heat + 0.8 * audio))"
-            + "          + (0.011 + 0.006 * energy + 0.010 * audio + 0.006 * heat) * cos(2.0 * ang - t * rf * (0.72 + 0.3 * energy + 0.7 * heat))"
-            + "          + wob * (0.075 * cos(2.0 * ang - t * rf * 13.5) + 0.032 * sin(3.0 * ang + t * rf * 17.5));"
-            + "  float ca = cos(ang); float sa = sin(ang);"
+            + "  if (wob > 0.003) {"
+            + "    float pw1 = t * rf * 13.5;"
+            + "    float pw2 = t * rf * 17.5;"
+            + "    h += wob * (0.072 * (c2 * cos(pw1) + s2 * sin(pw1)) + 0.030 * (s3 * cos(pw2) + c3 * sin(pw2)));"
+            + "  }"
+            + "  float stretch = 0.0;"
             + "  float stLen = length(st);"
-            + "  float elong = stLen > 0.001 ? dot(float2(ca, sa), st / stLen) : 0.0;"
-            + "  float stretch = (elong * elong - 0.5) * min(stLen, 1.15) * 0.28 + dot(float2(ca, sa), st) * 0.08;"
+            + "  if (stLen > 0.001) {"
+            + "    float dSt = c * st.x + s * st.y;"
+            + "    float elong = dSt / stLen;"
+            + "    stretch = (elong * elong - 0.5) * min(stLen, 1.15) * 0.28 + dSt * 0.08;"
+            + "  }"
             + "  return len - b.z * (1.0 + h + stretch);"
-            + "}"
-            + "float satSDF(float2 p, float4 s) {"
-            + "  if (s.z <= 0.4) return 10000.0;"
-            + "  return length(p - s.xy) - s.z;"
             + "}"
             + "float sceneSDF(float2 p, float t, float energy) {"
             + "  float d = blobSDF(p, b0, st0, t, energy);"
-            + "  if (b1.z > 0.5) d = smin(d, blobSDF(p, b1, st1, t + 1.3, energy), sminK);"
-            + "  if (b2.z > 0.5) d = smin(d, blobSDF(p, b2, st2, t + 2.7, energy), sminK);"
-            + "  if (b3.z > 0.5) d = smin(d, blobSDF(p, b3, st3, t + 4.1, energy), sminK);"
-            + "  if (b4.z > 0.5) d = smin(d, blobSDF(p, b4, st4, t + 5.2, energy), sminK);"
-            + "  if (b5.z > 0.5) d = smin(d, blobSDF(p, b5, st5, t + 0.6, energy), sminK);"
-            + "  if (s0.z > 0.4) d = smin(d, satSDF(p, s0), satK);"
-            + "  if (s1.z > 0.4) d = smin(d, satSDF(p, s1), satK);"
-            + "  if (s2.z > 0.4) d = smin(d, satSDF(p, s2), satK);"
-            + "  if (s3.z > 0.4) d = smin(d, satSDF(p, s3), satK);"
-            + "  if (s4.z > 0.4) d = smin(d, satSDF(p, s4), satK);"
-            + "  if (s5.z > 0.4) d = smin(d, satSDF(p, s5), satK);"
+            + "  if (splitActive > 0.5) {"
+            + "    if (b1.z > 0.5) d = smin(d, blobSDF(p, b1, st1, t + 1.3, energy), sminK);"
+            + "    if (b2.z > 0.5) d = smin(d, blobSDF(p, b2, st2, t + 2.7, energy), sminK);"
+            + "    if (b3.z > 0.5) d = smin(d, blobSDF(p, b3, st3, t + 4.1, energy), sminK);"
+            + "    if (b4.z > 0.5) d = smin(d, blobSDF(p, b4, st4, t + 5.2, energy), sminK);"
+            + "    if (b5.z > 0.5) d = smin(d, blobSDF(p, b5, st5, t + 0.6, energy), sminK);"
+            + "    if (s0.z > 0.4) d = smin(d, length(p - s0.xy) - s0.z, satK);"
+            + "    if (s1.z > 0.4) d = smin(d, length(p - s1.xy) - s1.z, satK);"
+            + "    if (s2.z > 0.4) d = smin(d, length(p - s2.xy) - s2.z, satK);"
+            + "    if (s3.z > 0.4) d = smin(d, length(p - s3.xy) - s3.z, satK);"
+            + "    if (s4.z > 0.4) d = smin(d, length(p - s4.xy) - s4.z, satK);"
+            + "    if (s5.z > 0.4) d = smin(d, length(p - s5.xy) - s5.z, satK);"
+            + "  }"
             + "  return d;"
             + "}"
             + "float domeHeight(float d, float2 p, float thick) {"
@@ -129,179 +142,159 @@ final class BatteryView extends View {
             + "  float h = sqrt(max(0.0001, 1.0 - inv * inv));"
             + "  if (ripAmp > 0.002) {"
             + "    float rl = length(p - ripOrigin);"
-            + "    float wave = sin(rl * 0.30 / dp - ripAge * 13.5) * exp(-rl / (48.0 * dp));"
-            + "    h += wave * ripAmp * smoothstep(0.0, 0.25, u);"
+            + "    h += sin(rl * 0.30 / dp - ripAge * 13.5) * exp(-rl / (48.0 * dp)) * ripAmp * smoothstep(0.0, 0.25, u);"
             + "  }"
             + "  if (ripAmp2 > 0.002) {"
             + "    float rl2 = length(p - ripOrigin2);"
-            + "    float wave2 = sin(rl2 * 0.34 / dp - ripAge2 * 14.5) * exp(-rl2 / (44.0 * dp));"
-            + "    h += wave2 * ripAmp2 * smoothstep(0.0, 0.25, u);"
+            + "    h += sin(rl2 * 0.34 / dp - ripAge2 * 14.5) * exp(-rl2 / (44.0 * dp)) * ripAmp2 * smoothstep(0.0, 0.25, u);"
             + "  }"
             + "  return h;"
             + "}"
             + "half4 main(float2 p) {"
-            // Fast bounding distance & closest-blob tracking for per-drop liquid fill!
             + "  float dNear = 10000.0;"
             + "  float2 cXY = primaryCenter; float cR = refR;"
             + "  if (b0.z > 0.5) { dNear = length(p - b0.xy) - b0.z; cXY = b0.xy; cR = b0.z; }"
-            + "  if (b1.z > 0.5) { float k = length(p - b1.xy) - b1.z; if (k < dNear) { dNear = k; cXY = b1.xy; cR = b1.z; } }"
-            + "  if (b2.z > 0.5) { float k = length(p - b2.xy) - b2.z; if (k < dNear) { dNear = k; cXY = b2.xy; cR = b2.z; } }"
-            + "  if (b3.z > 0.5) { float k = length(p - b3.xy) - b3.z; if (k < dNear) { dNear = k; cXY = b3.xy; cR = b3.z; } }"
-            + "  if (b4.z > 0.5) { float k = length(p - b4.xy) - b4.z; if (k < dNear) { dNear = k; cXY = b4.xy; cR = b4.z; } }"
-            + "  if (b5.z > 0.5) { float k = length(p - b5.xy) - b5.z; if (k < dNear) { dNear = k; cXY = b5.xy; cR = b5.z; } }"
+            + "  if (splitActive > 0.5) {"
+            + "    if (b1.z > 0.5) { float k = length(p - b1.xy) - b1.z; if (k < dNear) { dNear = k; cXY = b1.xy; cR = b1.z; } }"
+            + "    if (b2.z > 0.5) { float k = length(p - b2.xy) - b2.z; if (k < dNear) { dNear = k; cXY = b2.xy; cR = b2.z; } }"
+            + "    if (b3.z > 0.5) { float k = length(p - b3.xy) - b3.z; if (k < dNear) { dNear = k; cXY = b3.xy; cR = b3.z; } }"
+            + "    if (b4.z > 0.5) { float k = length(p - b4.xy) - b4.z; if (k < dNear) { dNear = k; cXY = b4.xy; cR = b4.z; } }"
+            + "    if (b5.z > 0.5) { float k = length(p - b5.xy) - b5.z; if (k < dNear) { dNear = k; cXY = b5.xy; cR = b5.z; } }"
+            + "  }"
             + "  float sNear = dNear;"
-            + "  if (s0.z > 0.4) sNear = min(sNear, length(p - s0.xy) - s0.z);"
-            + "  if (s1.z > 0.4) sNear = min(sNear, length(p - s1.xy) - s1.z);"
-            + "  if (s2.z > 0.4) sNear = min(sNear, length(p - s2.xy) - s2.z);"
-            + "  if (s3.z > 0.4) sNear = min(sNear, length(p - s3.xy) - s3.z);"
-            + "  if (s4.z > 0.4) sNear = min(sNear, length(p - s4.xy) - s4.z);"
-            + "  if (s5.z > 0.4) sNear = min(sNear, length(p - s5.xy) - s5.z);"
-            + "  if (sNear > 24.0 * dp) return half4(0.0);"
-            + "  float energy = max(max(chargeFlow, ruby * 0.45), max(heat * 0.75, transfer * 0.65));"
-            + "  float pulse = 0.5 + 0.5 * sin(time * (2.6 + 2.2 * heat));"
+            + "  if (splitActive > 0.5) {"
+            + "    if (s0.z > 0.4) sNear = min(sNear, length(p - s0.xy) - s0.z);"
+            + "    if (s1.z > 0.4) sNear = min(sNear, length(p - s1.xy) - s1.z);"
+            + "    if (s2.z > 0.4) sNear = min(sNear, length(p - s2.xy) - s2.z);"
+            + "    if (s3.z > 0.4) sNear = min(sNear, length(p - s3.xy) - s3.z);"
+            + "    if (s4.z > 0.4) sNear = min(sNear, length(p - s4.xy) - s4.z);"
+            + "    if (s5.z > 0.4) sNear = min(sNear, length(p - s5.xy) - s5.z);"
+            + "  }"
+            + "  if (sNear > 22.0 * dp) return half4(0.0);"
+            + "  float energy = max(max(chargeFlow, ruby * 0.45), max(heat * 0.70, transfer * 0.60));"
+            + "  float pulse = 0.5 + 0.5 * sin(pulsePhase);"
             + "  float d = sceneSDF(p, time, energy);"
             + "  float thick = max(12.0 * dp, min(refR * 0.88, cR * 0.96 + 6.0 * dp));"
-            // Water palette: sapphire (battery), coral-ruby (low), emerald-aqua (AC), warm amber (heat), ice-indigo (transfer).
-            + "  float3 sTop = float3(0.14, 0.46, 1.00);"
-            + "  float3 sDeep = float3(0.04, 0.16, 0.68);"
-            + "  float3 sAur = float3(0.42, 0.86, 1.00);"
-            + "  float3 rTop = float3(0.92, 0.22, 0.36);"
-            + "  float3 rDeep = float3(0.54, 0.07, 0.22);"
-            + "  float3 rAur = float3(1.00, 0.60, 0.48);"
-            + "  float3 eTop = float3(0.02, 0.68, 0.59);"
-            + "  float3 eDeep = float3(0.02, 0.34, 0.46);"
-            + "  float3 eAur = float3(0.44, 1.00, 0.88);"
-            + "  float3 hTop = float3(0.98, 0.46, 0.18);"
-            + "  float3 hDeep = float3(0.68, 0.16, 0.10);"
-            + "  float3 hAur = float3(1.00, 0.76, 0.40);"
-            + "  float3 tTop = float3(0.18, 0.56, 1.00);"
-            + "  float3 tDeep = float3(0.06, 0.22, 0.80);"
-            + "  float3 tAur = float3(0.48, 0.95, 1.00);"
+            + "  float3 sTop = float3(0.14, 0.45, 0.98);"
+            + "  float3 sDeep = float3(0.04, 0.16, 0.64);"
+            + "  float3 sAur = float3(0.48, 0.88, 1.00);"
+            + "  float3 rTop = float3(0.90, 0.21, 0.35);"
+            + "  float3 rDeep = float3(0.50, 0.06, 0.20);"
+            + "  float3 rAur = float3(1.00, 0.62, 0.50);"
+            + "  float3 eTop = float3(0.02, 0.62, 0.53);"
+            + "  float3 eDeep = float3(0.01, 0.31, 0.40);"
+            + "  float3 eAur = float3(0.42, 0.96, 0.84);"
+            + "  float3 hTop = float3(0.96, 0.44, 0.16);"
+            + "  float3 hDeep = float3(0.64, 0.15, 0.08);"
+            + "  float3 hAur = float3(1.00, 0.76, 0.42);"
+            + "  float3 tTop = float3(0.16, 0.54, 1.00);"
+            + "  float3 tDeep = float3(0.05, 0.20, 0.78);"
+            + "  float3 tAur = float3(0.52, 0.94, 1.00);"
             + "  float3 cTop = mix(mix(sTop, rTop, ruby), eTop, emerald);"
             + "  float3 cDeep = mix(mix(sDeep, rDeep, ruby), eDeep, emerald);"
             + "  float3 cAur = mix(mix(sAur, rAur, ruby), eAur, emerald);"
-            + "  float heatBlend = heat * 0.62 * (1.0 - transfer);"
+            + "  float heatBlend = smoothstep(0.45, 0.95, heat) * 0.58 * (1.0 - transfer);"
             + "  cTop = mix(cTop, hTop, heatBlend);"
             + "  cDeep = mix(cDeep, hDeep, heatBlend * 0.85);"
             + "  cAur = mix(cAur, hAur, heatBlend);"
             + "  cTop = mix(cTop, tTop, transfer);"
             + "  cDeep = mix(cDeep, tDeep, transfer);"
             + "  cAur = mix(cAur, tAur, transfer);"
-            // Real physical contact shadow + focused caustic pool beneath every droplet!
-            + "  float2 shShift = float2(lean.x * 3.0 * dp + 2.8 * dp, 8.0 * dp + lean.y * 2.0 * dp);"
-            + "  float sd = sceneSDF(p - shShift, time, energy);"
-            + "  float contactShad = exp(-max(sd, 0.0) / (7.5 * dp)) * 0.24 * smoothstep(-4.0 * dp, 2.0 * dp, d);"
-            + "  float innerShadow = exp(-max(d, 0.0) / (2.5 * dp)) * 0.13;"
-            + "  float2 cShift = float2(4.5 * dp + lean.x * 3.5 * dp, 10.0 * dp + lean.y * 2.0 * dp);"
-            + "  float cd = sceneSDF(p - cShift, time, energy);"
-            + "  float causticSpot = exp(-max(cd + cR * 0.20, 0.0) / (11.0 * dp)) * (0.28 + 0.14 * chargeFlow + 0.10 * fill);"
-            + "  float outerAura = exp(-max(d, 0.0) / (10.0 * dp)) * (0.09 + 0.15 * chargeFlow * (0.7 + 0.3 * pulse)"
-            + "      + 0.11 * fullGlow * (0.75 + 0.25 * pulse) + 0.16 * ruby * pulse"
-            + "      + 0.16 * audio + 0.18 * heat * (0.55 + 0.45 * pulse) + 0.18 * transfer);"
-            + "  float underShadA = clamp(contactShad + innerShadow, 0.0, 0.42);"
-            + "  float3 underRgb = float3(0.04, 0.11, 0.30) * underShadA;"
-            + "  float causA = clamp(causticSpot * 0.48 + outerAura, 0.0, 0.45);"
-            + "  float3 causCol = mix(cTop, cAur, 0.55);"
-            + "  underRgb = causCol * causA + underRgb * (1.0 - causA);"
+            + "  float2 shVec = p - (cXY + float2(lean.x * 2.5 * dp + 2.2 * dp, 7.2 * dp + lean.y * 1.5 * dp));"
+            + "  float sd = length(shVec) - cR;"
+            + "  float contactShad = exp(-max(sd, 0.0) / (7.0 * dp)) * 0.22 * smoothstep(-3.0 * dp, 2.0 * dp, d);"
+            + "  float outerAura = exp(-max(d, 0.0) / (9.0 * dp)) * (0.06 + 0.12 * chargeFlow * (0.7 + 0.3 * pulse)"
+            + "      + 0.08 * fullGlow + 0.14 * ruby * pulse + 0.12 * audio + 0.14 * heatBlend + 0.14 * transfer);"
+            + "  float underShadA = clamp(contactShad, 0.0, 0.30);"
+            + "  float3 underRgb = float3(0.04, 0.10, 0.26) * underShadA;"
+            + "  float causA = clamp(outerAura, 0.0, 0.28);"
+            + "  underRgb = mix(cTop, cAur, 0.45) * causA + underRgb * (1.0 - causA);"
             + "  float underA = causA + underShadA * (1.0 - causA);"
             + "  if (d > 1.2) {"
             + "    return half4(half3(clamp(underRgb, 0.0, 1.0)), half(clamp(underA, 0.0, 1.0)));"
             + "  }"
-            // Fast 3-tap forward difference normal (almost half the GPU cost, silky curved water normals!).
-            + "  float eps = 1.6;"
+            + "  float eps = 1.65;"
             + "  float hC = domeHeight(d, p, thick);"
-            + "  float dR = sceneSDF(p + float2(eps, 0.0), time, energy);"
-            + "  float dD = sceneSDF(p + float2(0.0, eps), time, energy);"
-            + "  float hR = domeHeight(dR, p + float2(eps, 0.0), thick);"
-            + "  float hD = domeHeight(dD, p + float2(0.0, eps), thick);"
-            + "  float2 grad = float2(hR - hC, hD - hC) * (0.82 * thick / eps);"
+            + "  float hR = domeHeight(sceneSDF(p + float2(eps, 0.0), time, energy), p + float2(eps, 0.0), thick);"
+            + "  float hD = domeHeight(sceneSDF(p + float2(0.0, eps), time, energy), p + float2(0.0, eps), thick);"
+            + "  float2 grad = float2(hR - hC, hD - hC) * (0.80 * thick / eps);"
             + "  float3 N = normalize(float3(-grad.x, -grad.y, 1.0));"
-            // Optical magnifying-glass refraction + Cauchy RGB chromatic dispersion.
             + "  float edgeFactor = clamp(1.0 - hC, 0.0, 1.0);"
-            + "  float2 refr = -N.xy * (34.0 * dp * (0.35 + 0.72 * edgeFactor));"
+            + "  float2 refr = -N.xy * (30.0 * dp * (0.30 + 0.70 * edgeFactor));"
             + "  float2 at = (p + origin + refr) / scale;"
-            + "  float2 disp = -N.xy * (6.0 * dp * (0.28 + 0.72 * edgeFactor)) / scale;"
-            + "  float3 bg = float3(back.eval(at - disp).r, back.eval(at).g, back.eval(at + disp).b);"
-            + "  float3 clearFrost = mix(float3(0.95, 0.97, 1.00), mix(float3(0.98, 0.94, 0.96), float3(0.92, 0.99, 0.98), emerald), max(ruby * 0.45, emerald * 0.45));"
-            + "  float3 col = mix(bg, clearFrost, 0.50 * (1.0 - edgeFactor * 0.48));"
-            // Per-droplet liquid level so every sliced half & bead carries authentic colored water!
+            + "  float3 bg;"
+            + "  if (edgeFactor > 0.34) {"
+            + "    float2 disp = -N.xy * (5.2 * dp * edgeFactor) / scale;"
+            + "    half4 bL = back.eval(at - disp);"
+            + "    half4 bC = back.eval(at);"
+            + "    half4 bR = back.eval(at + disp);"
+            + "    bg = float3(bL.r, bC.g, bR.b);"
+            + "  } else {"
+            + "    half4 bC = back.eval(at);"
+            + "    bg = float3(bC.r, bC.g, bC.b);"
+            + "  }"
+            + "  float3 clearFrost = mix(float3(0.95, 0.97, 1.00), mix(float3(0.98, 0.94, 0.96), float3(0.93, 0.99, 0.98), emerald), max(ruby * 0.45, emerald * 0.45));"
+            + "  float3 col = mix(bg, clearFrost, 0.56 * (1.0 - edgeFactor * 0.45));"
             + "  float localR = max(12.0 * dp, cR);"
             + "  float refX = p.x - cXY.x;"
             + "  float baseY = cXY.y + localR - 2.0 * localR * fill;"
             + "  float edgeFade = sin(clamp(fill, 0.0, 1.0) * 3.14159265);"
-            + "  float bAmp = amp * 0.85 * clamp(localR / refR, 0.45, 1.1);"
-            + "  float wBack = baseY - 2.2 * dp * edgeFade + refX * slope * 0.74"
-            + "      + bAmp * sin(refX * (freq1 * 1.08) - phase1 * 0.72 + 2.2)"
-            + "      + bAmp * 0.30 * sin(refX * (freq2 * 0.92) + phase2 * 0.68 + 0.7);"
-            + "  float backMask = smoothstep(-1.0, 1.2, p.y - wBack);"
-            + "  col = mix(col, mix(cAur, cTop, 0.62), backMask * 0.40 * (0.55 + 0.45 * hC));"
+            + "  float wScale = clamp(localR / refR, 0.45, 1.1);"
+            + "  float wBack = baseY - 2.0 * dp * edgeFade + refX * slope * 0.74"
+            + "      + amp * 0.80 * wScale * sin(refX * (freq1 * 1.06) - phase1 * 0.72 + 2.2);"
+            + "  col = mix(col, mix(cAur, cTop, 0.65), smoothstep(-1.0, 1.2, p.y - wBack) * 0.36 * (0.55 + 0.45 * hC));"
             + "  float wFront = baseY + refX * slope"
-            + "      + amp * clamp(localR / refR, 0.45, 1.1) * sin(refX * freq1 + phase1)"
-            + "      + amp * 0.34 * clamp(localR / refR, 0.45, 1.1) * sin(refX * freq2 + phase2);"
+            + "      + amp * wScale * sin(refX * freq1 + phase1)"
+            + "      + amp * 0.32 * wScale * sin(refX * freq2 + phase2);"
             + "  float fDepth = p.y - wFront;"
             + "  float frontMask = smoothstep(-0.9, 1.1, fDepth);"
             + "  if (frontMask > 0.001) {"
             + "    float vGrad = clamp((p.y - (cXY.y - localR)) / max(1.0, 2.0 * localR), 0.0, 1.0);"
-            + "    float absorb = clamp(0.26 + hC * 0.56 + vGrad * 0.30, 0.0, 1.0);"
-            + "    float3 liq = mix(cTop, cDeep, clamp(absorb * 0.74, 0.0, 1.0));"
-            + "    liq = mix(mix(cAur, cTop, 0.35), liq, smoothstep(0.0, 0.62, hC));"
-            + "    float2 uv = (p - cXY) / localR + N.xy * 0.24;"
-            + "    float sp = 0.8 + 0.75 * chargeFlow + 0.95 * heat + 0.85 * audio + 0.6 * transfer;"
-            + "    float w1 = sin(uv.x * 3.4 + time * sp * 0.95 + cos(uv.y * 2.7 - time * sp * 0.6));"
-            + "    float w2 = cos(uv.y * 3.9 - time * sp * 1.15 + sin(uv.x * 2.9 + time * sp * 0.75));"
-            + "    float aur = smoothstep(0.18, 0.95, 0.5 + 0.5 * sin((w1 + w2) * 1.7 + uv.y * 1.5 - time * sp * 0.55));"
-            + "    float causAmt = aur * (0.20 + 0.22 * chargeFlow + 0.14 * fullGlow + 0.16 * ruby * pulse + 0.18 * audio + 0.20 * heat + 0.18 * transfer);"
-            + "    liq = mix(liq, cAur, causAmt * (0.45 + 0.55 * hC));"
-            + "    float2 foc = uv - float2(0.22 + lean.x * 0.14, 0.42);"
-            + "    liq += cAur * exp(-dot(foc, foc) * 3.2) * (0.24 + 0.14 * chargeFlow + 0.10 * fullGlow);"
-            + "    float menGlow = exp(-max(fDepth, 0.0) / (3.8 * dp)) * (0.20 + 0.14 * edgeFade);"
-            + "    float menLine = exp(-fDepth * fDepth / (1.05 * dp * dp)) * edgeFade * 0.56;"
-            + "    liq = mix(liq, mix(cAur, float3(1.0), 0.78), menGlow * 0.38 + menLine * 0.68);"
+            + "    float3 liq = mix(cTop, cDeep, clamp(0.28 + hC * 0.44 + vGrad * 0.28, 0.0, 1.0));"
+            + "    liq = mix(mix(cAur, cTop, 0.42), liq, smoothstep(0.0, 0.56, hC));"
+            + "    float2 uv = (p - cXY) / localR;"
+            + "    float shimmer = 0.5 + 0.5 * sin(uv.x * 2.6 + uv.y * 1.8 - shimmerPhase);"
+            + "    liq = mix(liq, cAur, shimmer * (0.07 + 0.08 * chargeFlow + 0.09 * audio + 0.11 * heatBlend + 0.08 * transfer));"
+            + "    float centerScrim = exp(-dot(uv, uv) * 2.8);"
+            + "    liq = mix(liq, cDeep, centerScrim * 0.28);"
+            + "    float menLine = exp(-fDepth * fDepth / (1.0 * dp * dp)) * edgeFade * 0.58;"
+            + "    liq = mix(liq, mix(cAur, float3(1.0), 0.80), menLine);"
             + "    col = mix(col, liq, frontMask);"
             + "  }"
-            // Schlick Fresnel grazing sky reflection + dark contact edge.
-            + "  float ndv = max(N.z, 0.0);"
-            + "  float fr = 0.04 + 0.96 * pow(max(1.0 - ndv, 0.0001), 3.4);"
-            + "  col = mix(col, mix(float3(0.92, 0.97, 1.00), cAur, 0.30), fr * 0.54);"
-            + "  float menEdge = smoothstep(-2.4 * dp, -0.3 * dp, d);"
-            + "  col = mix(col, mix(float3(0.05, 0.16, 0.48), cDeep, 0.65), menEdge * 0.24);"
-            // Sharp wet Blinn-Phong studio speculars.
-            + "  float3 L1 = normalize(float3(-0.50 + lean.x * 0.18, -0.68 + lean.y * 0.14, 0.54));"
+            + "  float f1 = 1.0 - max(N.z, 0.0);"
+            + "  float f2 = f1 * f1; float fr = 0.04 + 0.96 * f2 * f2;"
+            + "  col = mix(col, mix(float3(0.92, 0.97, 1.00), cAur, 0.26), fr * 0.44);"
+            + "  col = mix(col, mix(float3(0.05, 0.16, 0.48), cDeep, 0.65), smoothstep(-2.2 * dp, -0.3 * dp, d) * 0.22);"
+            + "  float3 L1 = normalize(float3(-0.68 + lean.x * 0.14, -0.74 + lean.y * 0.10, 0.44));"
             + "  float3 H1 = normalize(L1 + float3(0.0, 0.0, 1.0));"
-            + "  float specTight = pow(max(dot(N, H1), 0.0001), 94.0);"
-            + "  float specBroad = pow(max(dot(N, H1), 0.0001), 11.5) * 0.18;"
-            + "  float3 L2 = normalize(float3(0.56, 0.64, 0.52));"
+            + "  float s1 = max(dot(N, H1), 0.0);"
+            + "  float s2 = s1 * s1; float s4 = s2 * s2; float s8 = s4 * s4; float s16 = s8 * s8; float s32 = s16 * s16; float s64 = s32 * s32;"
+            + "  float specTight = s64 * s16;"
+            + "  float specSoft = s8 * 0.10;"
+            + "  float3 L2 = normalize(float3(0.60, 0.68, 0.46));"
             + "  float3 H2 = normalize(L2 + float3(0.0, 0.0, 1.0));"
-            + "  float specBounce = pow(max(dot(N, H2), 0.0001), 28.0) * 0.34;"
-            + "  col += float3(1.0) * (specTight * 0.98 + specBroad) + mix(cAur, float3(1.0), 0.55) * specBounce;"
-            // Crisp curved wet rim catchlight.
-            + "  float topLight = max(dot(-N.xy, normalize(float2(-0.60, -0.80))), 0.0);"
-            + "  float rimCatch = exp(-((d + 1.4 * dp) / (1.45 * dp)) * ((d + 1.4 * dp) / (1.45 * dp)));"
-            + "  col += float3(1.0) * rimCatch * (0.28 + 0.52 * topLight);"
-            // Flowing plasma shimmer on charging & serene rim on full / ember pulse on low.
-            + "  if (chargeFlow > 0.01) {"
+            + "  float b1 = max(dot(N, H2), 0.0); float b2 = b1 * b1; float b4 = b2 * b2; float b8 = b4 * b4;"
+            + "  col += float3(1.0) * (specTight * 0.92 + specSoft) + mix(cAur, float3(1.0), 0.50) * (b8 * b8 * 0.26);"
+            + "  float rimCatch = exp(-((d + 1.3 * dp) / (1.35 * dp)) * ((d + 1.3 * dp) / (1.35 * dp)));"
+            + "  float topLight = max(dot(-N.xy, normalize(float2(-0.62, -0.78))), 0.0);"
+            + "  col += float3(1.0) * rimCatch * (0.24 + 0.48 * topLight);"
+            + "  if (chargeFlow > 0.02) {"
             + "    float a0 = atan(p.y - cXY.y, p.x - cXY.x);"
-            + "    float diff1 = mod(a0 - cometAng + 12.5663706, 6.2831853) - 3.14159265;"
-            + "    float diff2 = mod(a0 - (cometAng + 3.14159265) + 12.5663706, 6.2831853) - 3.14159265;"
-            + "    float tail = smoothstep(-1.6, 0.0, diff1) * smoothstep(0.18, 0.0, diff1)"
-            + "               + smoothstep(-1.1, 0.0, diff2) * smoothstep(0.18, 0.0, diff2) * 0.6;"
-            + "    float ab = exp(-((d + 1.2 * dp) / (2.5 * dp)) * ((d + 1.2 * dp) / (2.5 * dp)));"
-            + "    col = mix(col, mix(eAur, float3(1.0), 0.62), clamp(tail * ab * chargeFlow * 1.15, 0.0, 1.0));"
+            + "    float diff = mod(a0 - cometAng + 12.5663706, 6.2831853) - 3.14159265;"
+            + "    float tail = smoothstep(-1.5, 0.0, diff) * smoothstep(0.18, 0.0, diff);"
+            + "    float ab = exp(-((d + 1.2 * dp) / (2.2 * dp)) * ((d + 1.2 * dp) / (2.2 * dp)));"
+            + "    col = mix(col, mix(eAur, float3(1.0), 0.60), clamp(tail * ab * chargeFlow, 0.0, 1.0));"
             + "  }"
-            + "  if (fullGlow > 0.01) {"
-            + "    float a0 = atan(p.y - cXY.y, p.x - cXY.x);"
-            + "    float wr = 0.62 + 0.38 * sin(a0 * 2.0 - time * 1.4);"
-            + "    float gb = exp(-((d + 1.2 * dp) / (2.2 * dp)) * ((d + 1.2 * dp) / (2.2 * dp))) * fullGlow * wr;"
-            + "    col = mix(col, mix(eAur, float3(1.0), 0.45), gb * 0.64);"
-            + "  }"
-            + "  if (ruby > 0.01) {"
-            + "    float lb = exp(-((d + 1.2 * dp) / (2.2 * dp)) * ((d + 1.2 * dp) / (2.2 * dp))) * ruby * (0.45 + 0.55 * pulse);"
-            + "    col = mix(col, rAur, lb * 0.62);"
+            + "  if (fullGlow > 0.02 || ruby > 0.02 || heatBlend > 0.05) {"
+            + "    float gb = exp(-((d + 1.2 * dp) / (1.9 * dp)) * ((d + 1.2 * dp) / (1.9 * dp)));"
+            + "    float3 edgeCol = ruby > 0.02 ? rAur : (heatBlend > 0.15 ? hAur : mix(eAur, float3(1.0), 0.45));"
+            + "    float edgeAmt = max(fullGlow * 0.42, max(ruby * (0.4 + 0.4 * pulse), heatBlend * 0.55));"
+            + "    col = mix(col, edgeCol, gb * edgeAmt);"
             + "  }"
             + "  if (sheen > -0.45 && sheen < 1.45) {"
             + "    float proj = ((p.x - primaryCenter.x) * 0.86 + (p.y - primaryCenter.y) * 0.50) / max(1.0, refR);"
-            + "    float shD = (proj - (sheen - 0.5) * 2.9) / 0.26;"
-            + "    col += float3(1.0) * exp(-shD * shD) * 0.22;"
+            + "    float shD = (proj - (sheen - 0.5) * 2.9) / 0.24;"
+            + "    col += float3(1.0) * exp(-shD * shD) * 0.18;"
             + "  }"
             + "  float dropA = clamp(0.55 - d, 0.0, 1.0);"
             + "  float3 outRgb = clamp(col, 0.0, 1.0) * dropA + underRgb * (1.0 - dropA);"
@@ -429,6 +422,13 @@ final class BatteryView extends View {
     private float sheenCooldown = 5.0f;
     private float cometAng;
     private float phase;
+    // Added up at each frame: phase multiplied by a speed which changes would make the water race.
+    private float wave1;
+    private float wave2;
+    private float drop3; // the edge of the drops, 3 and 2 bumps
+    private float drop2;
+    private float pulsePhase;
+    private float shimmerPhase;
     private float lastTiltTarget;
     private long lastFrameMs;
     private boolean running;
@@ -446,6 +446,7 @@ final class BatteryView extends View {
     private int accentColor = SAPPHIRE_ACCENT;
     private String numberLabel = "";
     private String captionLabel = "";
+    private String lastA11y = "";
     private float baseNumSize;
     private float baseCapSize;
 
@@ -583,7 +584,11 @@ final class BatteryView extends View {
 
         numberLabel = Integer.toString(bounded);
         captionLabel = statusLabel(bounded, pluggedIn, activeCharge, cleanMinutes);
-        setContentDescription(accessibilityText(bounded, pluggedIn, activeCharge, cleanMinutes));
+        String a11y = accessibilityText(bounded, pluggedIn, activeCharge, cleanMinutes);
+        if (!a11y.equals(lastA11y)) {
+            lastA11y = a11y;
+            setContentDescription(a11y);
+        }
 
         if (oldLevel < 0) {
             setVisibility(VISIBLE);
@@ -629,12 +634,18 @@ final class BatteryView extends View {
 
     /** Feed live Mac output audio level and CPU/thermal load into water motion and warm glow. */
     void setMacPulse(float audio, boolean live, float fallbackVol, float heat, float cpu, int thermal) {
+        float cleanAudio = live && audio > 0.06f ? clamp(audio, 0f, 1f) : 0f;
+        float cleanHeat = heat >= 0.45f ? clamp(heat, 0f, 1f) : 0f;
+        if (this.audioLive == live
+                && Math.abs(this.audioTarget - cleanAudio) < 0.01f
+                && Math.abs(this.heatTarget - cleanHeat) < 0.01f
+                && this.macThermal == Math.max(0, thermal)) {
+            return;
+        }
         this.audioLive = live;
         this.audioFallbackVol = fallbackVol;
-        if (live) {
-            this.audioTarget = clamp(audio, 0f, 1f);
-        }
-        this.heatTarget = clamp(heat, 0f, 1f);
+        this.audioTarget = cleanAudio;
+        this.heatTarget = cleanHeat;
         this.macCpu = clamp(cpu, 0f, 1f);
         this.macThermal = Math.max(0, thermal);
         if (level >= 0 && animated) {
@@ -1244,23 +1255,21 @@ final class BatteryView extends View {
             }
         }
 
-        // Smooth audio & thermal envelope tracking.
-        float desiredAudio;
+        // Smooth audio & thermal envelope tracking (only genuine live RMS, no fake wobble when idle/paused).
+        float desiredAudio = 0f;
         if (audioLive) {
             desiredAudio = audioTarget;
-            audioTarget *= (float) Math.exp(-dt * 1.9f);
-        } else if (audioFallbackVol >= 0f) {
-            float beat = 0.5f + 0.5f * (float) Math.sin(phase * 5.2f) * (float) Math.sin(phase * 1.9f + 0.7f);
-            desiredAudio = clamp((0.18f + 0.50f * audioFallbackVol) * (0.45f + 0.55f * beat), 0f, 0.72f);
-        } else {
-            desiredAudio = 0f;
+            audioTarget *= (float) Math.exp(-dt * 2.2f);
+            if (audioTarget < 0.04f) {
+                audioTarget = 0f;
+            }
         }
-        float aRate = desiredAudio > audioSmooth ? 15f : 5.5f;
+        float aRate = desiredAudio > audioSmooth ? 12f : 5.0f;
         audioSmooth += (desiredAudio - audioSmooth) * (1f - (float) Math.exp(-aRate * dt));
-        if (audioSmooth < 0.002f) {
+        if (audioSmooth < 0.004f) {
             audioSmooth = 0f;
         }
-        heatMix += (heatTarget - heatMix) * (1f - (float) Math.exp(-2.2f * dt));
+        heatMix += (heatTarget - heatMix) * (1f - (float) Math.exp(-1.8f * dt));
 
         float ck = 1f - (float) Math.exp(-4.8f * dt);
         emeraldMix += ((pluggedIn ? 1f : 0f) - emeraldMix) * ck;
@@ -1269,6 +1278,7 @@ final class BatteryView extends View {
         fullGlow += ((pluggedIn && level >= 100 && !showTransfer ? 1f : 0f) - fullGlow) * ck;
         transferMix += ((showTransfer ? 1f : 0f) - transferMix) * (1f - (float) Math.exp(-6.0f * dt));
         accentColor = blendAccent();
+        stepWaves(dt);
 
         // Gravity tilt + subtle audio-beat & thermal wave sway.
         float tilt = clamp(leaves.leanX() * 20f, -18f, 18f);
@@ -1659,9 +1669,8 @@ final class BatteryView extends View {
         float slope = (float) Math.tan(Math.toRadians(sloshAngle * (0.2f + 0.8f * edgeFade)));
         float freq1 = 0.058f / dp;
         float freq2 = 0.125f / dp;
-        float waveRate = 1f + audioSmooth * 0.85f + heatMix * 0.95f + transferMix * 0.45f;
-        float phase1 = phase * 1.95f * waveRate;
-        float phase2 = -phase * 1.45f * waveRate + 1.3f;
+        float phase1 = wave1;
+        float phase2 = 1.3f - wave2;
 
         Bitmap blurred = leaves.getBlurred();
         if (blurred != null && blurred != cachedBlurred) {
@@ -1737,6 +1746,20 @@ final class BatteryView extends View {
         }
     }
 
+    /** The speeds follow the load, the sound and the charge of the Mac, as energy and heatBlend in the shader. */
+    private void stepWaves(float dt) {
+        float waveRate = 1f + audioSmooth * 0.85f + heatMix * 0.95f + transferMix * 0.45f;
+        wave1 = LeavesView.advance(wave1, 1.95f * waveRate, dt);
+        wave2 = LeavesView.advance(wave2, 1.45f * waveRate, dt);
+        float energy = Math.max(Math.max(chargingFlow, rubyMix * 0.45f), Math.max(heatMix * 0.70f, transferMix * 0.60f));
+        drop3 = LeavesView.advance(drop3, 0.9f + 0.35f * energy + 0.6f * heatMix, dt);
+        drop2 = LeavesView.advance(drop2, 0.7f + 0.25f * energy, dt);
+        pulsePhase = LeavesView.advance(pulsePhase, 2.4f + 1.8f * heatMix, dt);
+        float u = clamp((heatMix - 0.45f) / 0.50f, 0f, 1f);
+        float heatBlend = u * u * (3f - 2f * u) * 0.58f * (1f - transferMix);
+        shimmerPhase = LeavesView.advance(shimmerPhase, 0.7f + 0.8f * heatBlend + 0.6f * audioSmooth, dt);
+    }
+
     @TargetApi(33)
     private void drawShaderWater(Canvas canvas, float clampedFill, float slope, float amp,
                                  float freq1, float phase1, float freq2, float phase2) {
@@ -1751,6 +1774,10 @@ final class BatteryView extends View {
         s.setFloatUniform("scale", LeavesView.SCALE);
         s.setFloatUniform("dp", dp);
         s.setFloatUniform("time", phase);
+        s.setFloatUniform("drop3", drop3);
+        s.setFloatUniform("drop2", drop2);
+        s.setFloatUniform("pulsePhase", pulsePhase);
+        s.setFloatUniform("shimmerPhase", shimmerPhase);
         s.setFloatUniform("fill", clampedFill);
         s.setFloatUniform("slope", slope);
         s.setFloatUniform("amp", amp);
@@ -1796,9 +1823,46 @@ final class BatteryView extends View {
         s.setFloatUniform("cometAng", cometAng);
         s.setFloatUniform("sheen", sheen);
         s.setFloatUniform("primaryCenter", bx[primaryIdx], by[primaryIdx]);
+        boolean hasSplit = activeCount() > 1;
+        if (!hasSplit) {
+            for (int i = 0; i < MAX_SATS; ++i) {
+                if (satR[i] > 0.4f) {
+                    hasSplit = true;
+                    break;
+                }
+            }
+        }
+        s.setFloatUniform("splitActive", hasSplit ? 1f : 0f);
         shaderPaint.setAlpha(255);
         shaderPaint.setShader(s);
-        canvas.drawRect(0, 0, getWidth(), getHeight(), shaderPaint);
+        // Tight bounding rect around only active blobs + satellites (6-7x fewer GPU pixels at rest!).
+        float pad = 26f * dp;
+        float minX = bx[primaryIdx] - br[primaryIdx] - pad;
+        float minY = by[primaryIdx] - br[primaryIdx] - pad;
+        float maxX = bx[primaryIdx] + br[primaryIdx] + pad;
+        float maxY = by[primaryIdx] + br[primaryIdx] + pad;
+        if (hasSplit) {
+            for (int i = 0; i < MAX_BLOBS; ++i) {
+                if (!bActive[i]) {
+                    continue;
+                }
+                minX = Math.min(minX, bx[i] - br[i] - pad);
+                minY = Math.min(minY, by[i] - br[i] - pad);
+                maxX = Math.max(maxX, bx[i] + br[i] + pad);
+                maxY = Math.max(maxY, by[i] + br[i] + pad);
+            }
+            for (int i = 0; i < MAX_SATS; ++i) {
+                if (satR[i] <= 0.4f) {
+                    continue;
+                }
+                minX = Math.min(minX, satX[i] - satR[i] - pad);
+                minY = Math.min(minY, satY[i] - satR[i] - pad);
+                maxX = Math.max(maxX, satX[i] + satR[i] + pad);
+                maxY = Math.max(maxY, satY[i] + satR[i] + pad);
+            }
+        }
+        canvas.drawRect(Math.max(0f, minX), Math.max(0f, minY),
+                Math.min(getWidth(), maxX), Math.min(getHeight(), maxY), shaderPaint);
     }
 
     private void drawFallbackWater(Canvas canvas) {
@@ -1831,8 +1895,8 @@ final class BatteryView extends View {
         float stLen = (float) Math.hypot(sx, sy);
         for (int i = 0; i <= steps; ++i) {
             float ang = (float) (i * Math.PI * 2.0 / steps);
-            float h = (0.015f + 0.009f * energy) * (float) Math.sin(3.0 * ang + t * rf * (0.95f + 0.4f * energy))
-                    + (0.011f + 0.006f * energy) * (float) Math.cos(2.0 * ang - t * rf * (0.72f + 0.3f * energy))
+            float h = (0.015f + 0.009f * energy) * (float) Math.sin(3.0 * ang + rf * drop3)
+                    + (0.011f + 0.006f * energy) * (float) Math.cos(2.0 * ang - rf * drop2)
                     + wob * (0.075f * (float) Math.cos(2.0 * ang - t * rf * 13.5f)
                     + 0.032f * (float) Math.sin(3.0 * ang + t * rf * 17.5f));
             float ca = (float) Math.cos(ang);
@@ -1894,13 +1958,16 @@ final class BatteryView extends View {
             }
             float vis = burst ? Math.max(0.55f, pearlBurst[i])
                     : Math.min(1f, active - i) * (0.48f + 0.52f * chargingFlow);
-            float bx = cx + pearlX[i] * r * 0.85f
-                    + (float) Math.sin(phase * 2.1f + pearlPhase[i]) * 2.4f * dp;
+            // Keep subtle pearls strictly near the outer flanks/lower rim so digits stay crystal clear!
+            float rawX = pearlX[i];
+            float flankX = Math.abs(rawX) < 0.36f ? (rawX < 0f ? -0.44f : 0.44f) : rawX;
+            float bx = cx + flankX * r * 0.85f
+                    + (float) Math.sin(phase * 1.9f + pearlPhase[i]) * 1.8f * dp;
             float surfaceY = baseY + (bx - cx) * slope;
             float by = bottomY - pearlY[i] * Math.max(0f, bottomY - surfaceY);
             float fadeTop = Math.min(1f, Math.max(0f, (by - surfaceY) / (7f * dp)));
             float fadeBot = Math.min(1f, Math.max(0f, (bottomY - by) / (8f * dp)));
-            float alpha = vis * fadeTop * fadeBot;
+            float alpha = vis * fadeTop * fadeBot * (burst ? 0.85f : 0.55f);
             if (alpha < 0.04f) {
                 continue;
             }
@@ -1953,8 +2020,8 @@ final class BatteryView extends View {
         }
 
         if (capAlpha > 0.04f) {
-            captionPaint.setColor(withAlpha(textColor, Math.round((submerged ? 232 : 185) * capAlpha)));
-            canvas.drawText(capStr, rdX, baseline + 17f * dp * rdScale, captionPaint);
+            captionPaint.setColor(withAlpha(textColor, Math.round((submerged ? 242 : 195) * capAlpha)));
+            canvas.drawText(capStr, rdX, baseline + 15.5f * dp * rdScale, captionPaint);
         }
 
         if (showTransfer) {

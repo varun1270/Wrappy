@@ -88,11 +88,14 @@ public final class MainActivity extends Activity {
     private TextView subtitle;
     private View dot;
     private String shown; // what the pages were made from
+    private int dotColor;
     private boolean inSettings;
     private android.animation.ValueAnimator sliding;
     private Object back; // an OnBackInvokedCallback
     private PairingCode waiting; // the Mac being paired
     private final Runnable refresh = this::show;
+    private final Runnable refreshMac = () -> showMac(
+            LinkService.hasConnectedMac() && !LinkService.isRinging() ? LinkService.macStatus() : null);
     private final Runnable refreshPulse = this::applyMacPulse;
     private final Runnable refreshTransfer = this::applyTransfer;
     private final Runnable pairingTimeout = () -> {
@@ -189,6 +192,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         LinkService.addListener(refresh);
+        LinkService.addMacListener(refreshMac);
         LinkService.addPulseListener(refreshPulse);
         LinkService.addTransferListener(refreshTransfer);
         leaves.resume();
@@ -201,6 +205,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         LinkService.removeListener(refresh);
+        LinkService.removeMacListener(refreshMac);
         LinkService.removePulseListener(refreshPulse);
         LinkService.removeTransferListener(refreshTransfer);
         leaves.pause();
@@ -507,11 +512,11 @@ public final class MainActivity extends Activity {
         if (level >= 0) {
             battery.set(level, mac.optBoolean("charging"), mac.optBoolean("batteryIsCharging"),
                     mac.optInt("batteryMinutes", -1));
-            if (mac.has("cpu") || mac.has("thermal")) {
+            if ((mac.has("cpu") || mac.has("thermal")) && LinkService.macPulse() == null) {
                 float cpu = (float) mac.optDouble("cpu", 0);
                 int thermal = mac.optInt("thermal", 0);
                 float heat = BatteryView.healthHeat(cpu, thermal);
-                battery.setMacPulse(0f, false, 0f, heat, cpu, thermal);
+                battery.setMacPulse(0f, false, -1f, heat, cpu, thermal);
             }
         } else {
             battery.clear();
@@ -526,9 +531,9 @@ public final class MainActivity extends Activity {
     }
 
     private void applyMacPulse() {
-        if (LinkService.connectedMacs().isEmpty() || LinkService.isRinging()) {
+        if (!LinkService.hasConnectedMac() || LinkService.isRinging()) {
             leaves.setMacPulse(0f, 0f);
-            battery.setMacPulse(0f, false, 0f, 0f, 0f, 0);
+            battery.setMacPulse(0f, false, -1f, 0f, 0f, 0);
             return;
         }
         JSONObject pulse = LinkService.macPulse();
@@ -537,18 +542,12 @@ public final class MainActivity extends Activity {
         }
         float audio = (float) pulse.optDouble("audio", 0);
         boolean audioLive = pulse.optBoolean("audioLive", false);
-        boolean audioPlaying = pulse.optBoolean("audioPlaying", false);
         float cpu = (float) pulse.optDouble("cpu", 0);
         int thermal = pulse.optInt("thermal", 0);
-        float vol = 0.5f;
-        JSONObject status = LinkService.macStatus();
-        if (status != null) {
-            vol = status.optBoolean("muted") ? 0f : (float) status.optDouble("volume", 0.5);
-        }
         float heat = BatteryView.healthHeat(cpu, thermal);
-        float effectiveAudio = audioLive ? audio : (audioPlaying ? Math.max(0.18f, vol * 0.55f) : 0f);
+        float effectiveAudio = audioLive && audio > 0.06f ? audio : 0f;
         leaves.setMacPulse(effectiveAudio, heat);
-        battery.setMacPulse(audio, audioLive, audioPlaying ? vol : -1f, heat, cpu, thermal);
+        battery.setMacPulse(effectiveAudio, audioLive, -1f, heat, cpu, thermal);
     }
 
     private void applyTransfer() {
@@ -803,7 +802,11 @@ public final class MainActivity extends Activity {
                 : on ? "Connected and encrypted"
                 : idle ? "Open Wrappy Link on it, then scan its code" : "Open Wrappy Link on your Mac");
         dot.setVisibility(idle ? View.GONE : View.VISIBLE);
-        dot.setBackground(shape(ringing ? Palette.ACCENT : on ? 0xff067a3e : 0xff9a4d00, 5));
+        int newDotColor = ringing ? Palette.ACCENT : on ? 0xff067a3e : 0xff9a4d00;
+        if (newDotColor != dotColor) {
+            dotColor = newDotColor;
+            dot.setBackground(shape(newDotColor, 5));
+        }
 
         showMac(on && !ringing ? LinkService.macStatus() : null);
 

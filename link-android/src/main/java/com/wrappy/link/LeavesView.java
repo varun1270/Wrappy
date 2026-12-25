@@ -63,7 +63,9 @@ final class LeavesView extends View implements SensorEventListener {
     private final SensorManager sensors = getContext().getSystemService(SensorManager.class);
     private final float dp = getResources().getDisplayMetrics().density;
     private Shader porcelain;
-    private Bitmap blurred; // never written again: the render thread may still read it, for the previous frame
+    private Bitmap blurred; // cycles across a 3-slot pool so the render thread never sees a bitmap mutated mid-draw
+    private final Bitmap[] blurredPool = new Bitmap[3];
+    private int blurredSlot;
     private Bitmap draft;
     private Canvas small; // on the draft
     private int[] pixels;
@@ -100,6 +102,10 @@ final class LeavesView extends View implements SensorEventListener {
     private float audioTarget; // live Mac audio amplitude (0..1)
     private float audioSmooth;
     private float macHeat; // Mac CPU/thermal intensity (0..1)
+    private float heatSmooth;
+    // Added up at each frame: the time multiplied by a speed which changes would make the leaves jump.
+    private float wavePhase;
+    private float turnPhase;
     private float restX = Float.NaN; // how the phone is held
     private float restY;
 
@@ -165,11 +171,18 @@ final class LeavesView extends View implements SensorEventListener {
 
     /** Subtle live reaction to Mac output audio level and CPU/thermal load. */
     void setMacPulse(float audio, float heat) {
-        this.audioTarget = Math.max(0f, Math.min(1f, audio));
-        this.macHeat = Math.max(0f, Math.min(1f, heat));
-        if (audioTarget > 0.01f || macHeat > 0.05f) {
-            invalidate();
+        float cleanAudio = audio > 0.06f ? Math.min(1f, audio) : 0f;
+        float cleanHeat = heat >= 0.45f ? Math.min(1f, heat) : 0f;
+        if (Math.abs(cleanAudio - this.audioTarget) < 0.01f && Math.abs(cleanHeat - this.macHeat) < 0.01f) {
+            return;
         }
+        this.audioTarget = cleanAudio;
+        this.macHeat = cleanHeat;
+    }
+
+    /** Where a wave is after dt seconds. Its speed may change at any time, it goes on from where it was. */
+    static float advance(float phase, float speed, float dt) {
+        return (phase + speed * dt) % 6283.185f;
     }
 
     void bounce() {
@@ -267,6 +280,10 @@ final class LeavesView extends View implements SensorEventListener {
         int width = w / SCALE + 2;
         int height = h / SCALE + 2;
         draft = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        for (int i = 0; i < blurredPool.length; ++i) {
+            blurredPool[i] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        }
+        blurred = null;
         small = new Canvas(draft);
         pixels = new int[width * height];
         other = new int[width * height];
@@ -278,6 +295,11 @@ final class LeavesView extends View implements SensorEventListener {
         press += ((touched ? 1 : 0) - press) * Math.min(1, elapsed * (touched ? 9 : 4));
         audioSmooth += (audioTarget - audioSmooth) * Math.min(1, elapsed * (audioTarget > audioSmooth ? 12 : 4.5f));
         audioTarget *= (float) Math.exp(-elapsed * 2.2f);
+        heatSmooth += (macHeat - heatSmooth) * Math.min(1, elapsed * 1.8f);
+        if (animated) {
+            wavePhase = advance(wavePhase, 1.15f + 0.65f * audioSmooth + 0.45f * heatSmooth, elapsed);
+            turnPhase = advance(turnPhase, 0.75f + 0.35f * audioSmooth, elapsed);
+        }
         touchX += (fingerX - touchX) * Math.min(1, elapsed * 14);
         touchY += (fingerY - touchY) * Math.min(1, elapsed * 14);
         boolean open = state == CONNECTED || state == RINGING;
@@ -286,7 +308,7 @@ final class LeavesView extends View implements SensorEventListener {
             if (open) {
                 // one after the other, the front one first, then they breathe (+ live audio sway!)
                 float audioSway = audioSmooth * (0.14f + 0.06f * sin(t * 4.2f - 0.7f * i));
-                float heatBreath = macHeat * 0.035f * sin(t * 2.4f + 0.9f * i);
+                float heatBreath = heatSmooth * 0.035f * sin(t * 2.4f + 0.9f * i);
                 amount = since < 0.24f * (COUNT - 1 - i) ? 0
                         : 0.72f + 0.42f * level + 0.1f * sin(t * 0.8f - 0.5f * i) + audioSway + heatBreath;
             } else {
@@ -322,8 +344,8 @@ final class LeavesView extends View implements SensorEventListener {
         step(t, elapsed);
 
         drawLeaves(canvas, pictures, t);
-        // what is behind the glass is blurred: a third of the frames are enough, unless the page moves
-        if (++frame % 3 == 0 || moved || !animated) {
+        // What is behind the glass is 1/20th-res blurred: ~10 Hz is indistinguishable from 20 Hz and halves Glass redraws.
+        if (++frame % 6 == 0 || moved || lit || !animated) {
             moved = false;
             drawBlurred(t);
         }
@@ -375,7 +397,7 @@ final class LeavesView extends View implements SensorEventListener {
             float atY = y + leanY * size * depth;
             float turned = angle[i] + shake + leanX * (1 + i);
             boolean near = bitmaps == pictures;
-            bend(i, t);
+            bend(i);
             if (near) {
                 push(i, atX, atY, turned, size / UNIT);
             }
@@ -426,7 +448,7 @@ final class LeavesView extends View implements SensorEventListener {
     }
 
     /** As a petal: waves go up from the tip, where it is attached, and it turns a bit around its length. */
-    private void bend(int leaf, float t) {
+    private void bend(int leaf) {
         int k = 0;
         for (int row = 0; row <= CELLS; ++row) {
             for (int column = 0; column <= CELLS; ++column) {
@@ -435,9 +457,9 @@ final class LeavesView extends View implements SensorEventListener {
                 float along = (x - y) * 0.7071f;
                 float across = (x + y) * 0.7071f;
                 float far = Math.max(0, along);
-                float wave = sin(t * (1.15f + 0.65f * audioSmooth + 0.45f * macHeat) + 0.9f * leaf - 3.1f * far);
-                float turn = sin(t * (0.75f + 0.35f * audioSmooth) + 1.1f * leaf - 1.6f * far);
-                float ampBoost = 1f + audioSmooth * 0.55f + macHeat * 0.25f;
+                float wave = sin(wavePhase + 0.9f * leaf - 3.1f * far);
+                float turn = sin(turnPhase + 1.1f * leaf - 1.6f * far);
+                float ampBoost = 1f + audioSmooth * 0.55f + heatSmooth * 0.25f;
                 across = across * (1 - far * (0.075f + 0.075f * turn))
                         + far * far * (0.060f * ampBoost * wave - 0.0016f * speed[leaf]) // late when it opens
                         + across * across * far * 0.10f * ampBoost * wave; // its sides rise and fall
@@ -483,7 +505,14 @@ final class LeavesView extends View implements SensorEventListener {
             box(pixels, other, w, h, 1, w);
             box(other, pixels, h, w, w, 1);
         }
-        blurred = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+        Bitmap next = blurredPool[blurredSlot];
+        if (next == null || next.getWidth() != w || next.getHeight() != h) {
+            next = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            blurredPool[blurredSlot] = next;
+        }
+        next.setPixels(pixels, 0, w, 0, 0, w, h);
+        blurred = next;
+        blurredSlot = (blurredSlot + 1) % blurredPool.length;
     }
 
     // the average of 3 pixels in one direction
